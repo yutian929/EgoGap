@@ -1,0 +1,20 @@
+# Local data and model checkouts
+/upstream/
+/pretrained/
+/demo/
+/cache/
+/outputs/
+/logs/
+/data/
+/datasets/
+/.venv/
+/.aris/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.pt
+*.safetensors
+*.ckpt
+*.pth
+.DS_Store
