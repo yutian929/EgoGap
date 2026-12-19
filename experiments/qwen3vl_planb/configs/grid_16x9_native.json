@@ -3,7 +3,6 @@
   "image_height": 720,
   "grid_cols": 16,
   "grid_rows": 9,
-  "pad_to_square": false,
   "max_long_side": 640,
   "box_color": [
     255,
@@ -11,7 +10,5 @@
     32
   ],
   "box_width": 4,
-  "min_cell_px": 24,
-  "max_cell_aspect": 2.5,
-  "require_exact_divisible": true
+  "min_cell_px": 16
 }

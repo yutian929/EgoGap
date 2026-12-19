@@ -94,7 +94,7 @@ def build_prompt_text(processor, mode: str, rc, has_video: bool, cfg: GridConfig
     grid_desc = f'{cfg.grid_cols}x{cfg.grid_rows}'
     if mode == 'redbox':
         guide = (RED_BOX_GUIDE if has_video else IMAGE_ONLY_RED_BOX_GUIDE).replace('16x16', grid_desc)
-        if not cfg.pad_to_square:
+        if True:
             guide = guide.replace('Ignore gray letterbox padding and ', 'Ignore ')
         user_content.append({'type': 'text', 'text': guide})
         user_content.append({'type': 'image'})
@@ -246,7 +246,7 @@ def main():
 
     # Warmup 1 cell to populate video prefix KV cache
     t_warm0 = time.perf_counter()
-    warm_canvas = cfg.prepare_canvas(load_raw_frame(cap, args.frames[0]))
+    warm_canvas = cfg.prepare_image(load_raw_frame(cap, args.frames[0]))
     if args.mode == 'fixed_grid':
         warm_img = render_fixed_grid(warm_canvas).resize(cfg.model_size, Image.BICUBIC)
         warm_prompt = build_prompt_text(processor, 'fixed_grid', cells[0], has_video, cfg)
@@ -267,7 +267,7 @@ def main():
     with records_path.open('w') as fout:
         for ti, fidx in enumerate(args.frames):
             t_prep0 = time.perf_counter()
-            canvas = cfg.prepare_canvas(load_raw_frame(cap, fidx))
+            canvas = cfg.prepare_image(load_raw_frame(cap, fidx))
             shared_grid_img = render_fixed_grid(canvas).resize(cfg.model_size, Image.BICUBIC) if args.mode == 'fixed_grid' else None
 
             requests = []
