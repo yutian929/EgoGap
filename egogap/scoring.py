@@ -24,10 +24,10 @@ def score_letter_probs(logprobs, cfg):
     }
     if mass > 0 and not missing:
         probs = [math.exp(min(0.0, logprobs[k])) / mass for k in cfg.levels]
-        result["probs"] = dict(zip(cfg.levels, probs))
+        result["probs"] = dict(zip(cfg.levels, probs, strict=True))
         result["entropy"] = -sum(p * math.log(p) for p in probs if p > 0)
         if reason is None:
-            result["score"] = min(1.0, sum(p * w for p, w in zip(probs, cfg.weights)))
+            result["score"] = min(1.0, sum(p * w for p, w in zip(probs, cfg.weights, strict=True)))
     return result
 
 

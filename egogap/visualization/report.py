@@ -9,10 +9,10 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
-import yaml
 from PIL import Image
 
 from ..config import Config
+from ..session import locked
 from ..video import Video, sha256
 from ..writer import atomic_text, frame_dir, read_json
 from .frame import palette, render
@@ -35,7 +35,7 @@ def rgb_frames(run, meta, cfg):
             with Image.open(frame_dir(run, i) / "rgb.jpg") as src:
                 yield i, src.convert("RGB")
     else:
-        v = Video(**{**meta["video"], "path": Path(meta["video"]["path"])})
+        v = Video.from_metadata(meta["video"])
         if sha256(v.path) != v.sha256:
             raise ValueError("Source video changed")
         yield from v.frames(meta["indices"])
@@ -119,13 +119,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)
     args = p.parse_args()
-    from ..session import locked
 
     run = args.run.resolve(strict=True)
     with locked(run):
         logging.basicConfig(level=logging.INFO)
         meta = read_json(run / "metadata.json")
-        cfg = Config.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
+        cfg = Config.from_run(run)
         cfg.visualization.export_html = cfg.visualization.export_video = True
         stats = [read_json(frame_dir(run, i) / "stats.json") for i in meta["indices"]]
         export(run, meta, cfg, stats, read_json(run / "summary.json"))

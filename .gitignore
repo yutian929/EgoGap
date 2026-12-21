@@ -1,20 +1,18 @@
-# Local data and model checkouts
-/upstream/
-/pretrained/
-/demo/
+# Local runtime, inputs and results
 /cache/
-/outputs/
-/logs/
 /data/
-/datasets/
+/outputs/
 /.venv/
-/.aris/
 .env
 .env.*
-__pycache__/
-*.py[cod]
 *.pt
 *.safetensors
 *.ckpt
 *.pth
+
+# Python and developer tools
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
 .DS_Store

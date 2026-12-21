@@ -26,6 +26,10 @@ class Video:
     fallback_count: int
     sha256: str
 
+    @classmethod
+    def from_metadata(cls, info):
+        return cls(**{**info, "path": Path(info["path"])})
+
     @property
     def count(self):
         return len(self.timestamps)

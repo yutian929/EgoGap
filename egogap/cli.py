@@ -5,8 +5,6 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-import yaml
-
 from .config import Config, load_config
 from .pipeline import execute
 
@@ -31,7 +29,7 @@ def main():
         if any(x is not None for x in (args.config, args.frames, args.output, args.instruction)):
             p.error("--resume only accepts --gpu as an override")
         run = args.resume.resolve(strict=True)
-        cfg = Config.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
+        cfg = Config.from_run(run)
         if args.gpu is not None:
             cfg.model.gpu = args.gpu
         execute(run, cfg)

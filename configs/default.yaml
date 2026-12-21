@@ -11,7 +11,7 @@ context:
   sampling: uniform       # uniform or manual
   num_frames: 16
   max_long_side: 448
-  frame_indices: null     # e.g. [0, 48, 144, 241, 246, 419]
+  frame_indices: null     # Required for manual sampling
 
 annotation:
   stride: 1

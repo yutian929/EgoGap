@@ -30,7 +30,7 @@ class TestScoring(unittest.TestCase):
             self.assertFalse(v["valid"])
 
     def test_token_mapping(self):
-        ids = dict(zip("ABCDE", range(5)))
+        ids = dict(zip("ABCDE", range(5), strict=True))
         seq = SimpleNamespace(
             text="A", logprobs=[{i: SimpleNamespace(logprob=math.log(0.2)) for i in range(5)}]
         )

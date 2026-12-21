@@ -30,7 +30,7 @@ class Grid:
             raise ValueError("Grid outline would hide the entire query")
         if (
             min(self.model_size) < self.factor
-            or min(w / n for w, n in zip(self.model_size, (g.cols, g.rows))) < 3
+            or min(w / n for w, n in zip(self.model_size, (g.cols, g.rows), strict=True)) < 3
         ):
             raise ValueError("Model resolution too small to distinguish cells")
 

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 
 from tqdm import tqdm
 
@@ -38,7 +39,7 @@ def start_worker(run, k, gpu, status_dir, lock_fd):
         OMP_NUM_THREADS="2",
     )
     with (run / f"gpu-{gpu}.log").open("a") as output:
-        p = subprocess.Popen(
+        return subprocess.Popen(
             [
                 sys.executable,
                 "-u",
@@ -55,7 +56,6 @@ def start_worker(run, k, gpu, status_dir, lock_fd):
             start_new_session=True,
             pass_fds=(lock_fd,),
         )
-    return p
 
 
 def annotate(run, cfg, pending, total, lock_fd, status_dir):
@@ -80,7 +80,7 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
         last = -1
         while True:
             codes = [p.poll() for p in processes]
-            for gpu, code in zip(gpus, codes):
+            for gpu, code in zip(gpus, codes, strict=True):
                 if code not in (0, None):
                     raise RuntimeError(
                         f"Worker on GPU {gpu} exited {code}. See {run}/gpu-{gpu}.log"
@@ -100,7 +100,9 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
                 last_sample = now
             done = initial + sum(s["count"] for s in states)
             if done != last or all(x == 0 for x in codes):
-                updated = [s["last"] for s, old in zip(states, previous) if s["count"] > old]
+                updated = [
+                    s["last"] for s, old in zip(states, previous, strict=True) if s["count"] > old
+                ]
                 if first_result is None and updated:
                     first_result = now - max(s["infer_s"] for s in updated)
                 eta = None
@@ -145,13 +147,12 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
         bar.close()
         for p in processes:
             if p.poll() is None:
-                try:
+                with suppress(ProcessLookupError):
                     os.killpg(p.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
         for p in processes:
             try:
                 p.wait(timeout=20)
             except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
+                with suppress(ProcessLookupError):
+                    os.killpg(p.pid, signal.SIGKILL)
                 p.wait()

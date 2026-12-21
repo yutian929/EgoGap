@@ -25,20 +25,20 @@ class TestSampling(unittest.TestCase):
         ids = self.video.context_indices(self.cfg.context)
         self.assertEqual(len(ids), 16)
         self.assertEqual((ids[0], ids[-1]), (0, 419))
-        self.assertNotIn(48, ids)
+        self.assertNotIn(1, ids)
         self.assertEqual(self.video.targets(self.cfg.annotation), list(range(420)))
-        self.cfg.annotation.frames = [48, 144, 241, 246, 282]
+        self.cfg.annotation.frames = [1, 2, 3]
         self.assertEqual(self.video.targets(self.cfg.annotation), self.cfg.annotation.frames)
         self.assertEqual(ids, self.video.context_indices(self.cfg.context))
 
     def test_window_and_manual_context(self):
         self.cfg.context.sampling = "manual"
-        self.cfg.context.frame_indices = [1, 8, 241, 246]
+        self.cfg.context.frame_indices = [1, 8, 15, 25]
         self.cfg.annotation.start_frame = 7
         self.cfg.annotation.stride = 3
         self.cfg.annotation.end_frame = 15
         self.assertEqual(self.video.targets(self.cfg.annotation), [7, 10, 13])
-        self.assertEqual(self.video.context_indices(self.cfg.context), [1, 8, 241, 246])
+        self.assertEqual(self.video.context_indices(self.cfg.context), [1, 8, 15, 25])
 
     def test_invalid_and_short_inputs(self):
         for ids in ([], [1, 1], [5, 2], [420]):

@@ -14,13 +14,15 @@ from .visualization.frame import preview, query_examples
 
 
 def read_json(path):
-    for attempt in range(5):
+    attempt = 0
+    while True:
         try:
             return json.loads(Path(path).read_text(encoding="utf-8"))
         except OSError as exc:
             if exc.errno != errno.ESTALE or attempt == 4:
                 raise
             time.sleep(0.05 * (2**attempt))
+            attempt += 1
 
 
 def atomic_text(path, text):

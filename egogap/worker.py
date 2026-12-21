@@ -6,7 +6,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 from .config import Config
 from .grid import Grid
@@ -39,10 +38,10 @@ def batches(frames, grid):
 
 def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None):
     meta = read_json(run / "metadata.json")
-    cfg = Config.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
-    video = Video(**{**meta["video"], "path": Path(meta["video"]["path"])})
+    cfg = Config.from_run(run)
+    video = Video.from_metadata(meta["video"])
     grid = Grid(video.width, video.height, cfg.grid, meta["model"]["factor"])
-    context = np.load(run / "context" / "video.npy"), read_json(run / "context" / "sampling.json")
+    context = np.load(run / "context" / "video.npy"), meta["sampling"]
     jobs = read_json(run / "jobs.json")[shard]
     device, ids = jobs["gpu"], jobs["indices"]
     state_path = (status_dir or run) / f"worker-{shard}.json"

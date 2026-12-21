@@ -4,41 +4,38 @@
 
 ## 快速开始
 
-在 Linux、NVIDIA GPU 和 Python 3.12 环境下使用。开发机已有独立环境和本地权重，可以直接运行。新机器先执行 `bash scripts/setup.sh`，在 [configs/default.yaml](configs/default.yaml) 中设置本地 `model.path`。也可用 `EGOGAP_PYTHON` 指向已有环境的 Python 绝对路径。
+开发机已配置好环境和权重。将示例中的视频路径和指令换成自己的即可运行。
 
 ```bash
-bash run.sh --video data/demo.mp4 \
-  --instruction "Remove the cap from the bottle and place it on the table to the right of the bottle."
+bash run.sh --video /path/to/video.mp4 --instruction "Stack the blocks."
 ```
 
-默认使用 GPU 0。每次新建一个带时间戳的目录，终端会打印完整路径。先看 `visualization/report.html`，再读 `labels/`。
+默认使用 GPU 0，结果写入 `outputs/` 下的新目录。打开 `visualization/report.html` 查看逐帧结果，训练用的数组在 `labels/`。
 
-### 单机多卡
+新机器需要 Linux、NVIDIA GPU 和 Python 3.12。执行 `bash scripts/setup.sh`，在 [默认配置](configs/default.yaml) 中设置本地 `model.path`。已有环境可用 `EGOGAP_PYTHON` 指定 Python 绝对路径。
+
+### 多卡、续跑与可视化
 
 ```bash
-bash run.sh --video data/demo.mp4 --instruction "Stack the blocks." \
+bash run.sh --video /path/to/video.mp4 --instruction "Stack the blocks." \
   --gpu 0,1,2,3 --output outputs/stack
-```
 
-每张卡独立加载一份模型，复用同一份视频采样，轮流分配源帧。各卡写入不同的帧目录，最后按源帧号合并。每张卡都需容纳完整模型。无需手动启动多个进程。
-
-### 调试与恢复
-
-```bash
-bash run.sh --video data/demo.mp4 --instruction "Stack the blocks." --frames 0 20 40
+# 中断后可以更换 GPU，只补齐缺失或损坏的帧
 bash run.sh --resume outputs/stack --gpu 0,1
+
+# 从已完成的标注重新生成报告和视频，无需 GPU
 bash scripts/visualize.sh outputs/stack
 ```
 
-- 帧号从 0 开始，需升序且不重复。指定 `--frames` 只改变标注目标，视频上下文仍覆盖整段示范。
-- `--resume` 复用运行目录里的配置、指令和上下文，检查输入哈希和每帧校验值，换卡后只分配剩余帧。新任务不能覆盖现有目录。
-- `visualize.sh` 从已完成的结果重建 HTML 和两个视频，无需 GPU。若关闭原图保存，重建时需保留原视频。
+- 每张卡加载完整模型，各卡共享同一份上下文，按帧分工，最后按源帧号合并。
+- 调试时可加 `--frames 0 20 40`。帧号从 0 开始，按升序列出且不重复。上下文仍覆盖全片。
+- 续跑会校验原视频、配置快照、上下文和帧文件。新任务不会覆盖旧目录。若关闭原图保存，重建可视化也需要原视频。
 
 ## 处理流程与配置
 
 视频 → 全段采样 → 当前完整帧上的单格红框 → 独立批量打分 → 逐帧热力图与软标签。
 
-只维护一份 [默认配置](configs/default.yaml)。命令行参数优先于 `--config` 传入的 YAML，未提供的字段沿用默认值。YAML 中相对路径从仓库根目录解析，命令行路径从当前工作目录解析。
+默认值见 `configs/default.yaml`。`--config` 可覆盖部分字段，命令行参数优先。YAML 中相对路径从仓库根目录解析，命令行路径从当前工作目录解析。
 
 | 设置 | 默认行为 |
 |---|---|
@@ -49,14 +46,14 @@ bash scripts/visualize.sh outputs/stack
 | `scoring` | 取 A–E 在首词元的原始概率。缺项或五档总概率低于 0.95 时重试一次，仍异常则记为无效 |
 | `visualization` | 每帧保存四联图与代表性查询图。启用 `save_all_queries` 会显著增加磁盘用量 |
 
-[评分规则](prompts/rubric.txt)从无关背景到核心证据分为五档。每格内部归一化后，按 0、0.25、0.5、0.75、1 加权求和。多格可以同时高分。分数表示模型对复现示范所需信息的判断，不代表真实落点概率。
+[评分规则](prompts/rubric.txt)从无关背景到核心证据分为五档。每格内部归一化后，按 0、0.25、0.5、0.75、1 加权求和。多格可以同时高分。分数表示模型对该区域可见信息的相关度判断。
 
 ## 查看结果
 
 | 路径 | 内容 |
 |---|---|
 | `context/contact_sheet.jpg` | 全片采样、目标帧时间轴和上下文拼图 |
-| `frames/000048/` | 原图、预览、实际查询样例、分数和有效掩码。逐格详情在 `cells.jsonl`，计时在 `stats.json` |
+| `frames/000000/` | 原图、预览、实际查询样例、分数和有效掩码。逐格详情在 `cells.jsonl`，计时在 `stats.json` |
 | `labels/` | 源帧顺序的相关度、有效掩码、五档概率、帧号和时间戳 |
 | `visualization/` | 可离线打开的 `report.html`、`overlay.mp4` 和三栏对照 `comparison.mp4` |
 | `progress.json`、`run.log`、`gpu-*.log` | 进度、各卡状态与推理日志 |
@@ -76,4 +73,4 @@ times = np.load(p / "timestamps.npy")      # float64 [T]，视频 PTS 秒
 
 训练时仅使用 `valid` 为真的格子，无效分数为 NaN。JSON 行列号从 1 开始，像素框为左闭右开。稀疏帧预览采用等间隔播放，时间对齐以保存的源帧号和 PTS 为准。
 
-运行测试可执行 `cache/qwen3vl_vllm/env/bin/python -m unittest discover -s tests -v`。
+在仓库根目录执行 `cache/qwen3vl_vllm/env/bin/python -B -m unittest discover -s tests -v` 可运行测试。

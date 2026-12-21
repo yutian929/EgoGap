@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import os
 from pathlib import Path
 
 from .config import ROOT
@@ -41,7 +40,6 @@ def build_messages(instruction, grid):
 
 class HindsightTeacher:
     def __init__(self, cfg):
-        os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
         from transformers import AutoProcessor
         from vllm import LLM, SamplingParams
 
@@ -54,7 +52,7 @@ class HindsightTeacher:
         ]
         if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != 5:
             raise ValueError("A-E must map to five distinct single tokens")
-        self.letter_ids = dict(zip(cfg.scoring.levels, (t[0] for t in ids)))
+        self.letter_ids = dict(zip(cfg.scoring.levels, (t[0] for t in ids), strict=True))
         self.engine = LLM(
             model=str(m.path),
             dtype=m.dtype,
@@ -110,7 +108,7 @@ class HindsightTeacher:
                 for i, answer in zip(bad, retries, strict=True):
                     histories[i].append(answers[i])
                     answers[i] = answer
-            for answer, history in zip(answers, histories):
+            for answer, history in zip(answers, histories, strict=True):
                 answer["retries"] = len(history)
                 if history:
                     answer["previous_attempts"] = history

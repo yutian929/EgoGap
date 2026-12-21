@@ -122,6 +122,11 @@ class Config(Settings):
     output: Output
     logging: Logging
 
+    @classmethod
+    def from_run(cls, run: Path):
+        """Load the saved snapshot independently of the current defaults."""
+        return cls.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
+
 
 def merge(base, changes):
     for key, value in changes.items():

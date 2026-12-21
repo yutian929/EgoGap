@@ -12,7 +12,7 @@ import av
 import numpy as np
 from PIL import Image
 
-from egogap.config import load_config
+from egogap.config import Config, load_config
 from egogap.pipeline import execute, summarize
 from egogap.scoring import score_letter_probs
 from egogap.session import initialize, locked, verify_resume
@@ -25,7 +25,7 @@ from egogap.writer import assemble, complete, frame_dir, read_json, write_json
 class FakeTeacher:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.letter_ids = dict(zip("ABCDE", range(5)))
+        self.letter_ids = dict(zip("ABCDE", range(5), strict=True))
 
     def prepare(self, context, messages):
         self.prompt = str(messages)
@@ -57,7 +57,7 @@ class TestPipeline(unittest.TestCase):
         )
         self.cfg = load_config(
             overrides={
-                "model": {"path": str(self.root)},
+                "model": {"path": str(self.root), "gpu": "0"},
                 "context": {"num_frames": 2},
                 "annotation": {"frames": [0, 2, 4]},
             }
@@ -90,6 +90,15 @@ class TestPipeline(unittest.TestCase):
         self.src.write_bytes(b"video changed")
         with self.assertRaises(ValueError):
             verify_resume(self.run, self.cfg)
+
+    def test_snapshot_is_independent_of_defaults(self):
+        self.cfg.model.gpu = "1,2"
+        self.cfg.context.num_frames = 9
+        saved = Config.from_run(self.run)
+        self.assertEqual(saved.context.num_frames, 2)
+        self.assertEqual(saved.model.gpu, "0")
+        self.assertEqual(saved.model.path, self.root)
+        self.assertEqual(verify_resume(self.run, saved), self.meta)
 
     def test_run_lock(self):
         with locked(self.run), self.assertRaises(RuntimeError), locked(self.run):
