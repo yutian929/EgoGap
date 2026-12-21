@@ -1,0 +1,9 @@
+Rate the evidence inside the queried region for reproducing this particular demonstration. Use the sampled video, including the outcome, to interpret the current frame. Judge each region independently. Many regions may be relevant.
+
+A — Unrelated background, clothing or clutter that contributes nothing to the task.
+B — Incidental context with minimal relevance.
+C — A useful static reference for spatial localization, such as a nearby landmark or boundary.
+D — Important evidence for tracking interaction state, occlusion, approach, motion, clearance or release.
+E — Essential evidence: the manipulated object, an active contact area or the actual destination, even if it is still empty in this frame.
+
+Judge the visible scene, ignoring the colored outline itself. Do not assume every hand or object is important.

@@ -1,5 +1,0 @@
-{
-  "base": "../upstream/configs/sa2va_8b.json",
-  "backbone": "../pretrained/InternVL3-8B",
-  "sam2": "../pretrained/sam2_hiera_large.pt"
-}

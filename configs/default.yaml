@@ -1,0 +1,62 @@
+# Paths are resolved from the project root. CLI paths are relative to your shell.
+model:
+  path: /mnt/cpfs/zbl-cpfs-new/Models/Qwen3-VL-8B-Instruct
+  dtype: bfloat16
+  gpu: "0"                 # Comma-separated local GPU IDs
+  gpu_memory_utilization: 0.88
+  max_model_len: 16384
+  prefix_caching: true
+
+context:
+  sampling: uniform       # uniform or manual
+  num_frames: 16
+  max_long_side: 448
+  frame_indices: null     # e.g. [0, 48, 144, 241, 246, 419]
+
+annotation:
+  stride: 1
+  frames: null            # Explicit 0-based IDs override the range
+  start_frame: 0
+  end_frame: null         # Exclusive
+
+grid:
+  cols: 16
+  rows: 9
+  min_cell_px: 16
+  max_long_side: 640
+  box:
+    color: [255, 32, 32]
+    width: 4
+
+inference:
+  batch_size: 144
+  temperature: 0.0
+  max_tokens: 1
+  logprobs: 20
+  warmup: true
+
+scoring:
+  levels: [A, B, C, D, E]
+  weights: [0, 0.25, 0.5, 0.75, 1]
+  min_probability_mass: 0.95
+  max_retries: 1
+
+visualization:
+  enabled: true
+  colormap: inferno
+  overlay_alpha: 0.55
+  save_frame_preview: true
+  save_query_examples: true
+  save_all_queries: false
+  export_video: true
+  export_html: true
+
+output:
+  root: outputs
+  save_rgb: true
+  save_probabilities: true
+  save_raw_logprobs: true
+
+logging:
+  level: INFO
+  progress_bar: true

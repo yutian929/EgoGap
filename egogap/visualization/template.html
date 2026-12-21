@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EgoGap · 逐帧标注</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f6;color:#162830;font:14px/1.55 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:24px 4vw 40px}header,.line,.controls,.pair{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}header b{font-size:21px;letter-spacing:-1px}header span{font-size:13px}
+h1{font-size:clamp(19px,2.1vw,26px);line-height:1.3;letter-spacing:-.03em;margin:20px 0 8px;overflow-wrap:anywhere}
+h2{font-size:15px;line-height:1.5;margin:0}small,.hint,header span{color:#4c646e}small{font-size:12px}
+.panel{padding:17px;background:#fff;border:1px solid #dce3e5;border-radius:14px;min-width:0}
+.workspace{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(295px,1fr);gap:14px;margin:20px 0 14px}
+#screen,#query{display:block;width:100%;background:#192833;border-radius:6px;cursor:crosshair}
+#screen{margin:12px 0}#query{cursor:default;max-height:182px;object-fit:contain}
+.top{justify-content:space-between}.line strong{font-size:17px}.pill{display:inline-block;background:#dbf3e8;color:#095942;border-radius:6px;padding:4px 9px;font-weight:600}
+input,button,select{font:inherit;accent-color:#12695c}input[type=range]{min-width:0}
+button,select,input[type=number]{padding:5px 9px;background:white;border:1px solid #c7d3d7;border-radius:7px;color:inherit}
+button,select,summary{cursor:pointer}button:disabled{opacity:.45}button:hover{border-color:#156853}
+button[aria-pressed=true],#play{color:white;background:#135f55;border-color:#135f55}
+.controls{gap:7px}.controls label{display:flex;align-items:center;gap:4px}
+#lineup{flex:1}#jump{width:84px}#alpha{width:92px}#tick{margin:12px 0}
+.legend{height:9px;width:120px;border-radius:5px}.metrics{border-top:1px solid #e0e6e6;margin-top:12px;padding-top:12px;justify-content:space-between;gap:8px}
+#value{font-size:24px;font-weight:650;letter-spacing:-.02em;color:#12695c}
+#coords{margin:3px 0 9px}#bins{margin:14px 0}.bin{display:grid;grid-template-columns:89px 1fr 64px;align-items:center;gap:8px;font-size:13px;margin:8px 0}
+.track{height:9px;background:#edf1f2;border-radius:3px;overflow:hidden}.track i{display:block;background:#218775;height:100%}.bin span:last-child{text-align:right}
+#chart{display:block;width:100%;height:127px;cursor:crosshair}
+#timeline{margin-bottom:14px}.key{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+summary{font-weight:600}.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:14px}
+.strip img{width:100%;display:block;border-radius:4px}.strip div{font-size:12px;color:#385864}
+#debug{margin-top:11px;overflow-wrap:anywhere}#anomaly{color:#a33321}.foot{margin-top:14px;font-size:12px;color:#496370}
+@media(max-width:850px){.workspace{grid-template-columns:1fr}.panel{padding:12px}main{padding:14px}#query{max-height:none}#lineup{flex-basis:100%;order:3}#tick{justify-content:center}.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+<main>
+<header><b>EgoGap <span> / Offline Hindsight Teacher</span></b><span id="model"></span></header>
+<h1 id="instruction"></h1><div id="metadata" class="hint"></div>
+<div class="workspace">
+<section class="panel">
+<div class="line top"><div class="line"><strong id="frame"></strong><span class="pill" id="pts"></span></div>
+<div class="controls" id="modes"><button data-mode="rgb">原图</button><button data-mode="heat">热力图</button><button data-mode="mix" aria-pressed="true">叠加</button></div></div>
+<canvas id="screen" aria-label="当前帧及所选图格"></canvas>
+<div id="tick" class="controls">
+<button id="play">播放</button><button id="prev" aria-label="上一帧">←</button>
+<input id="lineup" type="range" min="0" value="0" aria-label="标注帧">
+<button id="next" aria-label="下一帧">→</button>
+<label>源帧 <input id="jump" type="number" min="0" value="0"></label></div>
+<div class="line top"><div class="controls"><label><input type="checkbox" id="grid" checked>网格</label>
+<label>叠加强度<input id="alpha" type="range" min="0" max="100" value="55"></label></div>
+<div class="controls"><small>0</small><div class="legend" id="scale"></div><small>1</small></div></div>
+<div class="line metrics" id="metrics"></div>
+</section>
+<aside class="panel"><div class="line top"><h2 id="cell"></h2><strong id="value"></strong></div>
+<div id="coords" class="hint"></div>
+<canvas id="query" aria-label="原图坐标上的查询框示意"></canvas>
+<small>查询框示意 · 点击左图选格</small>
+<div id="bins"></div>
+<div class="controls"><button id="max">最高分格</button><select id="pick" aria-label="图格编号"></select></div>
+<div class="hint" id="debug"></div></aside>
+</div>
+<section class="panel" id="timeline">
+<div class="line top"><h2>逐帧变化</h2><div class="line"><span><i class="key" style="background:#097665"></i>均分</span><span><i class="key" style="background:#b4780a"></i>最高分</span><span><i class="key" style="background:#705db4"></i>推理耗时 · 秒</span></div></div>
+<canvas id="chart" aria-label="均分、最高分和推理耗时曲线"></canvas>
+<div class="line top"><small id="runtime"></small><span id="anomaly"></span></div>
+</section>
+<details class="panel"><summary id="contextTitle"></summary><div class="strip" id="context"></div></details>
+<div class="foot" id="note"></div>
+</main>
+<script id="egodata" type="application/json">__EGOGAP_JSON__</script>
+<script>
+const D=JSON.parse(document.getElementById("egodata").textContent)
+const el=id=>document.getElementById(id), F=D.frames, G=D.grid, N=F.length
+const [W,H]=G.image_size,[cw,ch]=G.cell_size,C=G.cols,R=G.rows
+const fmt=(n,d=3)=>n==null?'—':n.toFixed(d), pad=i=>String(i).padStart(2,'0')
+const nameOf=k=>'r'+pad(Math.floor(k/C)+1)+'c'+pad(k%C+1)
+const rgb=p=>'rgb('+p.join(',')+')'
+const maxTime=Math.max(1,Math.ceil(F.reduce((a,f)=>Math.max(a,f.stats.infer_s),0)))
+let pos=0,cell=0,mode="mix",timer=null,photo=null,loaded=-1
+el('instruction').textContent=D.instruction
+el('model').textContent=D.model+'  ·  '+D.source
+el('metadata').textContent=[W+' × '+H,fmt(D.fps,2)+' FPS',N+' 帧',C+' × '+R+' 网格',D.stats.valid.toLocaleString()+' 个有效格'].join('    /    ')
+el('alpha').value=Math.round(D.alpha*100)
+el('scale').style.background='linear-gradient(to right,'+D.palette.map(rgb).join(',')+')'
+el('lineup').max=N-1
+el('jump').max=F[N-1].stats.frame
+for(const id of ['query','screen']){el(id).width=W; el(id).height=H}
+for(let k=0;k<C*R;k++)el('pick').add(new Option(nameOf(k),k))
+el('contextTitle').textContent='视频上下文 · '+D.context.length+' 个采样帧'
+for(const [i,url] of D.context){
+  const div=document.createElement('div'),img=new Image()
+  img.src=url;img.alt='上下文第 '+i+' 帧';div.append(img,'#'+i);el('context').append(div)
+}
+const S=D.stats
+el('runtime').textContent='平均推理 '+fmt(S.means.infer_s,2)+' s / 帧    ·    缓存命中 '+fmt(100*S.means.cache_hit_ratio,1)+'%    ·    重试 '+S.retries+' 次'
+el('note').textContent='灰色代表无效格。帧号从 0 开始，行列从 1 开始。时间使用视频 PTS。显存采样峰值（MiB） '+Object.entries(S.peak_gpu_mib).map(([k,v])=>'GPU '+k+'  '+v).join('  /  ')
+const bad=F.filter(f=>f.stats.invalid_cells>0).map(f=>f.stats.frame)
+el('anomaly').textContent='无效格 '+S.invalid+(bad.length?' · 源帧 '+bad.join(', '):'')
+function paint(){
+  if(loaded!==pos)return
+  const frame=F[pos], x=(cell%C)*cw,y=Math.floor(cell/C)*ch
+  const c=el('screen').getContext('2d'),q=el('query').getContext('2d')
+  for(const ctx of [c,q])ctx.drawImage(photo,0,0,W,H)
+  if(mode!=='rgb'){
+    c.globalAlpha=mode==='heat'?1:Number(el('alpha').value)/100
+    frame.cells.forEach(([score],k)=>{
+      c.fillStyle=score==null?'#717d8b':rgb(D.palette[Math.round(score*255)])
+      c.fillRect(k%C*cw,Math.floor(k/C)*ch,cw,ch)
+    })
+    c.globalAlpha=1
+  }
+  if(el('grid').checked){
+    c.strokeStyle='rgba(255,255,255,.35)'; c.lineWidth=W/1050
+    for(let j=0;j<R;j++)for(let i=0;i<C;i++)c.strokeRect(i*cw,j*ch,cw,ch)
+  }
+  for(const [ctx,col,lw] of [[c,'#112129',W/190],[c,'#fff',W/350],[q,rgb(G.box.color),G.box.width]]){
+    ctx.strokeStyle=col;ctx.lineWidth=lw
+    ctx.strokeRect(x+lw/2,y+lw/2,cw-lw,ch-lw)
+  }
+  const [value,probs,mass,err,retries]=frame.cells[cell]
+  el('cell').textContent=nameOf(cell)+'  ·  相关度'
+  el('pick').value=String(cell);el('value').textContent=fmt(value,4)
+  el('coords').textContent='x  '+x+'–'+(x+cw-1)+' px   /   y  '+y+'–'+(y+ch-1)+' px'
+  el('bins').replaceChildren()
+  ;['A 无关背景','B 少量上下文','C 空间参照','D 重要证据','E 核心证据'].forEach((label,j)=>{
+    const p=probs?.[j],row=document.createElement('div')
+    row.className='bin'
+    const track=document.createElement('div'),bar=document.createElement('i'),text=document.createElement('span')
+    track.className='track';bar.style.width=100*(p||0)+'%';track.append(bar)
+    text.textContent=p==null?'—':fmt(p*100,2)+'%'
+    row.append(label,track,text);el('bins').append(row)
+  })
+  el('debug').textContent='五档概率总量 '+fmt(mass,5)+'  ·  重试 '+retries+(err?'  ·  '+err:'')
+}
+function chart(){
+  const cv=el('chart'),w=cv.clientWidth,h=cv.clientHeight,d=window.devicePixelRatio||1
+  cv.width=w*d;cv.height=h*d
+  const c=cv.getContext('2d');c.scale(d,d);c.font='11px system-ui'
+  const X=i=>32+i*(w-72)/Math.max(N-1,1),Y=v=>h-24-v*(h-40)
+  for(const y of [0,.5,1]){
+    c.fillStyle='#5d6c76';c.fillText(y.toFixed(1),1,Y(y)+4);c.fillText((y*maxTime).toFixed(1),w-32,Y(y)+4)
+    c.strokeStyle='#dee6e6';c.beginPath();c.moveTo(32,Y(y));c.lineTo(w-40,Y(y));c.stroke()
+  }
+  for(const [field,color,den] of [['score_max','#b4780a',1],['score_mean','#097665',1],['infer_s','#705db4',maxTime]]){
+    c.strokeStyle=color;c.lineWidth=1.65;c.beginPath()
+    F.forEach((f,i)=>{const v=f.stats[field];if(v!=null)c.lineTo(X(i),Y(v/den))});c.stroke()
+  }
+  c.strokeStyle='#183844';c.beginPath();c.moveTo(X(pos),10);c.lineTo(X(pos),h-19);c.stroke()
+  c.fillStyle='#203b46'
+  const n=Math.min(N,Math.max(2,Math.floor(w/110)))
+  for(let j=0;j<n;j++){const i=Math.round(j*(N-1)/Math.max(n-1,1));c.fillText('#'+F[i].stats.frame,X(i)-8,h-3)}
+}
+function show(i){
+  pos=Math.max(0,Math.min(i,N-1));const current=pos, f=F[pos],s=f.stats
+  el('lineup').value=pos;el('jump').value=s.frame
+  el('frame').textContent='第 '+s.frame+' 帧';el('pts').textContent=fmt(s.timestamp_s)+' s'
+  el('prev').disabled=pos===0;el('next').disabled=pos===N-1
+  const fields=['均分 '+fmt(s.score_mean),'最高 '+fmt(s.score_max),'有效格 '+s.valid_cells,'推理 '+fmt(s.infer_s,2)+' s','处理 '+fmt(s.total_frame_s,2)+' s']
+  el('metrics').replaceChildren(...fields.map(t=>{const x=document.createElement('span');x.textContent=t;return x}))
+  chart()
+  const img=new Image()
+  img.onload=()=>{if(pos===current){photo=img;loaded=current;paint()}}
+  img.src=f.rgb
+}
+function highest(){cell=F[pos].cells.reduce((k,a,j)=>(a[0]??-1)>(F[pos].cells[k][0]??-1)?j:k,0);paint()}
+el('screen').onclick=e=>{const b=e.target.getBoundingClientRect();cell=Math.min(C-1,Math.floor(C*(e.clientX-b.left)/b.width))+C*Math.min(R-1,Math.floor(R*(e.clientY-b.top)/b.height));paint()}
+el('prev').onclick=()=>show(pos-1);el('next').onclick=()=>show(pos+1)
+el('alpha').oninput=el('grid').onchange=paint
+el('max').onclick=highest;el('pick').onchange=e=>{cell=+e.target.value;paint()}
+el('lineup').oninput=e=>show(+e.target.value)
+el('jump').onchange=e=>{const j=F.findIndex(f=>f.stats.frame>=Number(e.target.value));show(j<0?N-1:j)}
+el('chart').onclick=e=>show(Math.round((N-1)*(e.offsetX-32)/(e.target.clientWidth-72)))
+for(const b of el('modes').children)b.onclick=()=>{
+  mode=b.dataset.mode;for(const btn of el('modes').children)btn.setAttribute('aria-pressed',String(btn===b));paint()
+}
+el('play').onclick=()=>{
+  if(timer){clearInterval(timer);timer=null;el('play').textContent='播放';return}
+  if(pos===N-1)show(0)
+  el('play').textContent='暂停';timer=setInterval(()=>{if(loaded!==pos)return;if(pos===N-1){el('play').click();return}show(pos+1)},1000/Math.min(30,S.preview_fps))
+}
+window.addEventListener('resize',chart)
+highest();show(0)
+</script>
+</html>

@@ -1,0 +1,16 @@
+[project]
+name = "egogap"
+version = "0.1.0"
+description = "Offline hindsight relevance supervision with Qwen3-VL"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["egogap", "egogap.visualization"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
