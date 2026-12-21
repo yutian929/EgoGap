@@ -1,1 +1,7 @@
+Instruction: {instruction}
+Watch the demonstration through its outcome.
+{video}
+{rubric}
 The following image is the full current frame. One thin colored rectangle marks a single cell of a {cols} by {rows} grid. How useful is the visible content INSIDE the rectangle for reproducing this demonstration?
+{image}
+Reply with one letter (A, B, C, D, or E):

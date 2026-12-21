@@ -25,13 +25,16 @@ def build_messages(instruction, grid):
     def text(value):
         return {"type": "text", "text": value}
 
+    task, tail = read("query").split("{video}")
+    rubric, tail = tail.split("{rubric}")
+    query, reply = tail.split("{image}")
     content = [
-        text(f"Instruction: {instruction}\nWatch the demonstration through its outcome.\n"),
+        text(task.format(instruction=instruction)),
         {"type": "video"},
-        text("\n" + read("rubric") + "\n"),
-        text(read("query").format(cols=grid.cfg.cols, rows=grid.cfg.rows)),
+        text(rubric + read("rubric") + "\n"),
+        text(query.strip().format(cols=grid.cfg.cols, rows=grid.cfg.rows)),
         {"type": "image"},
-        text("Reply with one letter (A, B, C, D, or E):"),
+        text(reply.strip()),
     ]
     return [{"role": "system", "content": read("system")}, {"role": "user", "content": content}]
 

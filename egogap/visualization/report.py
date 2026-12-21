@@ -119,7 +119,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)
     args = p.parse_args()
-    from ..pipeline import locked
+    from ..session import locked
 
     run = args.run.resolve(strict=True)
     with locked(run):

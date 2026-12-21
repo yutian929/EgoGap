@@ -1,70 +1,79 @@
 # EgoGap
 
-用一张 RGB 图像和一条操作指令运行 [EgoAfford-Sa2VA](https://github.com/Pandenotium/EgoAfford-Sa2VA-finetuned)。Demo 使用作者的原生解码流程，保存三张原分辨率二值掩码、叠加图和单帧计时。只需一张 NVIDIA GPU，无需 VLA 或机器人。
+输入 RGB 视频和任务指令，使用 Qwen3-VL-8B-Instruct 回看示范，为每个目标帧生成一张空间相关度软标签。默认标注全部帧。
 
-| 通道 | 语义 | 文件 | 叠加色 |
-| --- | --- | --- | --- |
-| O | 操作对象 | `direct_object.png` | 红 |
-| I | 操作工具 | `instrument.png` | 绿 |
-| D | 目标位置 | `destination.png` | 蓝 |
+## 快速开始
 
-## 准备环境
-
-以下命令适用于 Linux x86_64、Python 3.12 和 CUDA 12。预编译的 FlashAttention 2.7.4.post1 适配这里的 PyTorch 2.6 与 Python 版本，和上游记录的 2.7.0.post2 有差异。可视化脚本使用 DejaVu Sans 字体。
+在 Linux、NVIDIA GPU 和 Python 3.12 环境下使用。开发机已有独立环境和本地权重，可以直接运行。新机器先执行 `bash scripts/setup.sh`，在 [configs/default.yaml](configs/default.yaml) 中设置本地 `model.path`。也可用 `EGOGAP_PYTHON` 指向已有环境的 Python 绝对路径。
 
 ```bash
-git clone https://github.com/yutian929/EgoGap.git
-cd EgoGap
-git clone https://github.com/Pandenotium/EgoAfford-Sa2VA-finetuned.git upstream
-git -C upstream checkout --detach 9629457d9e29515c414ede3afa4b3408cf7f48ef
-
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install torch==2.6.0 torchvision==0.21.0 'setuptools<81' wheel ninja packaging \
-  -r upstream/requirements-sa2va.txt
-DS_BUILD_OPS=0 uv pip install --no-build-isolation deepspeed==0.17.6
-uv pip install --no-deps 'https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiFALSE-cp312-cp312-linux_x86_64.whl'
-python egoafford_demo/download.py
+bash run.sh --video data/demo.mp4 \
+  --instruction "Remove the cap from the bottle and place it on the table to the right of the bottle."
 ```
 
-下载脚本固定了 [EgoAfford 权重](https://huggingface.co/Pantheonmonilaum/EgoAfford-Sa2VA-finetuned)、[InternVL3-8B](https://huggingface.co/OpenGVLab/InternVL3-8B)、[SAM2](https://huggingface.co/facebook/sam2-hiera-large) 和 [EgoAfford v2 合成测试集](https://huggingface.co/datasets/Pantheonmonilaum/EgoAfford) 的版本。模型文件约 23 GB。已有本地文件时可执行 `.venv/bin/python egoafford_demo/download.py --check`，离线复核权重和样例的 SHA-256 并重建样例清单。
+默认使用 GPU 0。每次新建一个带时间戳的目录，终端会打印完整路径。先看 `visualization/report.html`，再读 `labels/`。
 
-## 跑通公开样例
+### 单机多卡
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 bash egoafford_demo/run.sh --repeat 10 --output outputs/demo_01
-.venv/bin/python egoafford_demo/compare.py outputs/demo_01
+bash run.sh --video data/demo.mp4 --instruction "Stack the blocks." \
+  --gpu 0,1,2,3 --output outputs/stack
 ```
 
-选取喷瓶、勺子放进碗、用夹子把生菜放到盘中三帧，分别覆盖 O、O+D、O+I+D。标注仅用于推理结束后计算掩码 IoU。预测和标注同为空时记为 `null`，只有一方为空时记为 0。这三个样例用于检查流程，不能代表真实采集数据上的质量。
+每张卡独立加载一份模型，复用同一份视频采样，轮流分配源帧。各卡写入不同的帧目录，最后按源帧号合并。每张卡都需容纳完整模型。无需手动启动多个进程。
 
-- `outputs/demo_01/comparison.jpg` 并排展示原图、预测与标注。脚本会从保存的 PNG 重新计算 IoU 并核对记录。
-- `001/` 等子目录保存第一次正式推理的三张掩码（像素值为 0 或 255）、`overlay.png`、有标注时的 `labels.png` 和 `record.json`。
-- `summary.json` 汇总加载时间、首次调用、预热、逐次耗时、均值、P50、P95 及显存峰值。`all_valid` 表示上游输出通过格式检查，`identical_masks` 比较同一输入重复推理时的像素一致性。
-
-计时采用 batch size 1。单独记录首次推理，默认再预热 3 次，随后每张图依次测量 `--repeat` 次。计时前后同步 CUDA，从内存中的编码图像开始，包含解码、预处理、文本生成、分割和返回 CPU 掩码。模型加载、磁盘读写、绘图和后续策略均在计时之外。
-
-## 一次实测
-
-单卡 NVIDIA A800 80 GB，输入 1024 × 768，使用上游 `full_rule` 提示词和 `emit_empty` 策略。每帧重复 10 次，共计 30 次，平均 6.73 秒，P50 为 6.84 秒，P95 为 7.48 秒。PyTorch 分配显存峰值为 38.23 GiB。三张图各自重复输入时，掩码均逐像素一致。这个检查无法衡量视频相邻帧的稳定性。
-
-| 指令 | O IoU | I IoU | D IoU | 单帧 P50 |
-| --- | ---: | ---: | ---: | ---: |
-| 拿起喷瓶 | 92.1% | 空 | 空 | 6.15 秒 |
-| 把勺子放进碗 | 76.9% | 空 | 94.4% | 6.84 秒 |
-| 用夹子把生菜放到盘中 | 97.2% | 65.2% | 96.9% | 7.18 秒 |
-
-第三帧中，预测与标注的工具区域都集中在夹头。用于 RGB 遮挡时，需要留意任务相关部位与完整物体轮廓的区别。
-
-## 换自己的图像
+### 调试与恢复
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 bash egoafford_demo/run.sh \
-  --image data/frame.png --action 'Place the spoon into the bowl.' --repeat 3
+bash run.sh --video data/demo.mp4 --instruction "Stack the blocks." --frames 0 20 40
+bash run.sh --resume outputs/stack --gpu 0,1
+bash scripts/visualize.sh outputs/stack
 ```
 
-也可传入 `--manifest data/frames.jsonl`，每行包含唯一 ID、相对清单的图像路径和指令。无需标注。省略 `--output` 会创建带时间戳的目录，显式指定时请使用新目录。
+- 帧号从 0 开始，需升序且不重复。指定 `--frames` 只改变标注目标，视频上下文仍覆盖整段示范。
+- `--resume` 复用运行目录里的配置、指令和上下文，检查输入哈希和每帧校验值，换卡后只分配剩余帧。新任务不能覆盖现有目录。
+- `visualize.sh` 从已完成的结果重建 HTML 和两个视频，无需 GPU。若关闭原图保存，重建时需保留原视频。
 
-```json
-{"id":"frame-001","image":"frame.png","action":"Place the spoon into the bowl."}
+## 处理流程与配置
+
+视频 → 全段采样 → 当前完整帧上的单格红框 → 独立批量打分 → 逐帧热力图与软标签。
+
+只维护一份 [默认配置](configs/default.yaml)。命令行参数优先于 `--config` 传入的 YAML，未提供的字段沿用默认值。YAML 中相对路径从仓库根目录解析，命令行路径从当前工作目录解析。
+
+| 设置 | 默认行为 |
+|---|---|
+| `context` | 均匀采样 16 帧，长边至多 448 像素。手选上下文时设 `sampling: manual` 并填写 `frame_indices` |
+| `annotation` | 从头到尾逐帧。可修改 `stride`、`start_frame`、`end_frame`（不含终点）或指定 `frames` |
+| `grid` | 16 列 × 9 行，无补边。原图宽高分别须被列数和行数整除，单格短边至少 16 像素 |
+| `inference` | 每批 144 个独立请求，单词元解码，vLLM 复用共享前缀。显存不足可调小 `batch_size` |
+| `scoring` | 取 A–E 在首词元的原始概率。缺项或五档总概率低于 0.95 时重试一次，仍异常则记为无效 |
+| `visualization` | 每帧保存四联图与代表性查询图。启用 `save_all_queries` 会显著增加磁盘用量 |
+
+[评分规则](prompts/rubric.txt)从无关背景到核心证据分为五档。每格内部归一化后，按 0、0.25、0.5、0.75、1 加权求和。多格可以同时高分。分数表示模型对复现示范所需信息的判断，不代表真实落点概率。
+
+## 查看结果
+
+| 路径 | 内容 |
+|---|---|
+| `context/contact_sheet.jpg` | 全片采样、目标帧时间轴和上下文拼图 |
+| `frames/000048/` | 原图、预览、实际查询样例、分数和有效掩码。逐格详情在 `cells.jsonl`，计时在 `stats.json` |
+| `labels/` | 源帧顺序的相关度、有效掩码、五档概率、帧号和时间戳 |
+| `visualization/` | 可离线打开的 `report.html`、`overlay.mp4` 和三栏对照 `comparison.mp4` |
+| `progress.json`、`run.log`、`gpu-*.log` | 进度、各卡状态与推理日志 |
+| `metadata.json`、`config.yaml`、`grid_config.json`、`prompt.txt`、`summary.json` | 视频与环境、运行配置快照、实际网格、模型输入模板和统计 |
+
+```python
+from pathlib import Path
+import numpy as np
+
+p = Path("outputs/stack/labels")
+scores = np.load(p / "relevance.npy")       # float32 [T, 9, 16]
+valid = np.load(p / "valid_mask.npy")      # bool    [T, 9, 16]
+probs = np.load(p / "probabilities.npy")   # float32 [T, 9, 16, 5]
+indices = np.load(p / "frame_indices.npy") # int64   [T]
+times = np.load(p / "timestamps.npy")      # float64 [T]，视频 PTS 秒
 ```
+
+训练时仅使用 `valid` 为真的格子，无效分数为 NaN。JSON 行列号从 1 开始，像素框为左闭右开。稀疏帧预览采用等间隔播放，时间对齐以保存的源帧号和 PTS 为准。
+
+运行测试可执行 `cache/qwen3vl_vllm/env/bin/python -m unittest discover -s tests -v`。
