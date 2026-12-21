@@ -1,5 +1,6 @@
 """Durable frame checkpoints and reproducible, ordered label assembly."""
 
+import errno
 import json
 import os
 import shutil
@@ -13,7 +14,13 @@ from .visualization.frame import preview, query_examples
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    for attempt in range(5):
+        try:
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+        except OSError as exc:
+            if exc.errno != errno.ESTALE or attempt == 4:
+                raise
+            time.sleep(0.05 * (2**attempt))
 
 
 def atomic_text(path, text):

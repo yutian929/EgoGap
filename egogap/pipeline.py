@@ -155,7 +155,7 @@ def gpu_memory(gpus):
         return {}
 
 
-def annotate(run, cfg, pending, total, lock_fd):
+def annotate(run, cfg, pending, total, lock_fd, status_dir):
     gpus = cfg.model.gpu.split(",")[: len(pending)]
     jobs = [{"gpu": gpu, "indices": pending[k :: len(gpus)]} for k, gpu in enumerate(gpus)]
     write_json(run / "jobs.json", jobs)
@@ -173,7 +173,6 @@ def annotate(run, cfg, pending, total, lock_fd):
     )
     try:
         for k, gpu in enumerate(gpus):
-            (run / f"worker-{k}.json").unlink(missing_ok=True)
             env = dict(
                 os.environ,
                 CUDA_VISIBLE_DEVICES=gpu,
@@ -184,7 +183,15 @@ def annotate(run, cfg, pending, total, lock_fd):
             )
             with (run / f"gpu-{gpu}.log").open("a") as output:
                 p = subprocess.Popen(
-                    [sys.executable, "-u", "-m", "egogap.worker", str(run), str(k)],
+                    [
+                        sys.executable,
+                        "-u",
+                        "-m",
+                        "egogap.worker",
+                        str(run),
+                        str(k),
+                        str(status_dir),
+                    ],
                     env=env,
                     cwd=ROOT,
                     stdout=output,
@@ -203,7 +210,7 @@ def annotate(run, cfg, pending, total, lock_fd):
                     )
             states = []
             for k, gpu in enumerate(gpus):
-                path = run / f"worker-{k}.json"
+                path = status_dir / f"worker-{k}.json"
                 states.append(
                     read_json(path)
                     if path.exists()
@@ -253,6 +260,8 @@ def annotate(run, cfg, pending, total, lock_fd):
             if all(x == 0 for x in codes):
                 if done != total:
                     raise RuntimeError("Worker exited without finishing its assignment")
+                for k, state in enumerate(states):
+                    write_json(run / f"worker-{k}.json", state)
                 return peak, states
             time.sleep(1)
     finally:
@@ -327,7 +336,10 @@ def execute(run, cfg, source=None, instruction=None):
                 cfg.model.gpu,
             )
             if pending:
-                peak, states = annotate(run, cfg, pending, count, lock_fd)
+                # Atomic replacements on CPFS can invalidate handles in a concurrent reader.
+                # Only the parent publishes progress to the persistent run directory.
+                with TemporaryDirectory(prefix="egogap-status-", dir="/tmp") as folder:
+                    peak, states = annotate(run, cfg, pending, count, lock_fd, Path(folder))
             else:
                 previous = (
                     read_json(run / "summary.json") if (run / "summary.json").exists() else {}

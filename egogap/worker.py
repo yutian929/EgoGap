@@ -37,7 +37,7 @@ def batches(frames, grid):
             yield idx, frame, *job.result()
 
 
-def run_worker(run, shard, teacher_cls=HindsightTeacher):
+def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None):
     meta = read_json(run / "metadata.json")
     cfg = Config.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
     video = Video(**{**meta["video"], "path": Path(meta["video"]["path"])})
@@ -45,7 +45,7 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher):
     context = np.load(run / "context" / "video.npy"), read_json(run / "context" / "sampling.json")
     jobs = read_json(run / "jobs.json")[shard]
     device, ids = jobs["gpu"], jobs["indices"]
-    state_path = run / f"worker-{shard}.json"
+    state_path = (status_dir or run) / f"worker-{shard}.json"
     state = {"gpu": device, "count": 0, "total": len(ids), "phase": "loading"}
     write_json(state_path, state)
     t = time.perf_counter()
@@ -83,4 +83,4 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher):
 
 
 if __name__ == "__main__":
-    run_worker(Path(sys.argv[1]), int(sys.argv[2]))
+    run_worker(Path(sys.argv[1]), int(sys.argv[2]), status_dir=Path(sys.argv[3]))
