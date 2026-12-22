@@ -25,7 +25,7 @@ grid:
   min_cell_px: 16
   max_long_side: 640
   box:
-    color: [255, 32, 32]
+    color: green             # Name, RGB triplet, or quoted "#RRGGBB"
     width: 4
 
 inference:
@@ -36,8 +36,8 @@ inference:
   warmup: true
 
 scoring:
-  levels: [A, B, C, D, E]
-  weights: [0, 0.25, 0.5, 0.75, 1]
+  levels: ["No", "Yes"]
+  weights: [0.0, 1.0]
   min_probability_mass: 0.95
   max_retries: 1
 

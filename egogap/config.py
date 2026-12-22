@@ -1,5 +1,6 @@
 """Validated defaults, user overrides, and effective run settings."""
 
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -46,9 +47,43 @@ class Annotation(Settings):
     end_frame: PositiveInt | None
 
 
+# Use the same RGB triplet to draw the box and name it in the model prompt.
+BOX_COLORS = {
+    "green": (0, 255, 0),
+    "red": (255, 0, 0),
+    "blue": (0, 0, 255),
+    "yellow": (255, 255, 0),
+    "cyan": (0, 255, 255),
+    "magenta": (255, 0, 255),
+    "orange": (255, 165, 0),
+    "purple": (128, 0, 128),
+    "white": (255, 255, 255),
+    "black": (0, 0, 0),
+}
+
+
 class Box(Settings):
     color: tuple[Pixel, Pixel, Pixel]
     width: PositiveInt
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def parse_color(cls, value):
+        if not isinstance(value, str):
+            return value
+        name = value.strip().lower()
+        if name in BOX_COLORS:
+            return BOX_COLORS[name]
+        if re.fullmatch(r"#[0-9a-f]{6}", name):
+            return tuple(bytes.fromhex(name[1:]))
+        raise ValueError("Use a box color name, [R, G, B], or a quoted #RRGGBB value")
+
+    @property
+    def color_description(self) -> str:
+        for name, rgb in BOX_COLORS.items():
+            if self.color == rgb:
+                return name
+        return f"RGB{self.color}"
 
 
 class GridSettings(Settings):
@@ -73,18 +108,24 @@ class Scoring(Settings):
     min_probability_mass: Unit
     max_retries: NonNegativeInt
 
-    @field_validator("levels")
+    @field_validator("levels", mode="before")
     @classmethod
     def validate_levels(cls, value):
-        if value != list("ABCDE"):
-            raise ValueError("The teacher rubric requires A through E in order")
-        return value
+        if not isinstance(value, list) or len(value) < 2:
+            raise ValueError("Provide at least two distinct scoring levels")
+        items = ["Yes" if x is True else "No" if x is False else str(x).strip() for x in value]
+        if any(not x for x in items) or len(set(items)) != len(items):
+            raise ValueError("Scoring levels must be non-empty and distinct")
+        return items
 
     @field_validator("weights")
     @classmethod
-    def validate_weights(cls, value):
-        if len(value) != 5 or sorted(value) != value:
-            raise ValueError("Provide five non-decreasing weights")
+    def validate_weights(cls, value, info):
+        levels = info.data.get("levels")
+        if levels is not None and len(value) != len(levels):
+            raise ValueError("Number of weights must match number of scoring levels")
+        if len(value) < 2 or sorted(value) != value or value[0] == value[-1]:
+            raise ValueError("Provide non-decreasing weights spanning at least two values")
         return value
 
 

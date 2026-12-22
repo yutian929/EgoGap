@@ -99,6 +99,7 @@ def export(run, meta, cfg, stats, summary):
             "fps": source["fps"],
             "source": Path(source["path"]).name,
             "model": cfg.model.path.name,
+            "levels": cfg.scoring.levels,
             "palette": palette(vis.colormap).tolist(),
             "alpha": vis.overlay_alpha,
             "context": [

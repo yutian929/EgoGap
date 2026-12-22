@@ -1,9 +1,12 @@
-Rate the evidence inside the queried region for reproducing this particular demonstration. Use the sampled video, including the outcome, to interpret the current frame. Judge each region independently. Many regions may be relevant.
+Decide whether the visible content inside the queried {box_color} rectangle MUST stay sharp (Yes) or can be blurred out (No) for a robot policy to reproduce this particular demonstration. Use the sampled video, including the final outcome, to interpret the current frame. Judge each region independently; multiple regions in a frame may be Yes.
 
-A — Unrelated background, clothing or clutter that contributes nothing to the task.
-B — Incidental context with minimal relevance.
-C — A useful static reference for spatial localization, such as a nearby landmark or boundary.
-D — Important evidence for tracking interaction state, occlusion, approach, motion, clearance or release.
-E — Essential evidence: the manipulated object, an active contact area or the actual destination, even if it is still empty in this frame.
+Yes — Keep sharp. The region shows at least one of:
+1. The manipulated object or active fingertip/gripper-object contact boundary (including partial occlusion or release clearance).
+2. The actual final placement destination revealed later in the video, even if that tabletop spot is still empty in this frame.
+3. An immediate static spatial landmark or boundary directly needed to localize the target or placement relative to it (such as a stationary reference object or container edge).
 
-Judge the visible scene, ignoring the colored outline itself. Do not assume every hand or object is important.
+No — Blur out. The region shows only:
+1. Human arm, wrist, sleeve, glove mount/fiducial, or body parts away from the active contact tip.
+2. Unused empty tabletop, distant background, walls, cables, or unrelated clutter.
+
+Judge only the real visible scene inside the rectangle, ignoring the {box_color} outline itself.

@@ -25,7 +25,7 @@ from egogap.writer import assemble, complete, frame_dir, read_json, write_json
 class FakeTeacher:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.letter_ids = dict(zip("ABCDE", range(5), strict=True))
+        self.letter_ids = {k: i for i, k in enumerate(cfg.scoring.levels)}
 
     def prepare(self, context, messages):
         self.prompt = str(messages)
@@ -33,7 +33,8 @@ class FakeTeacher:
     def predict(self, images):
         answers = []
         for k in range(len(images)):
-            lp = dict.fromkeys("ABCDE", math.log(0.2)) if k else {}
+            n = len(self.cfg.scoring.levels)
+            lp = dict.fromkeys(self.cfg.scoring.levels, math.log(1.0 / n)) if k else {}
             r = score_letter_probs(lp, self.cfg.scoring)
             answers.append({**r, "num_cached_tokens": 8, "prompt_tokens": 10, "retries": 0})
         return answers

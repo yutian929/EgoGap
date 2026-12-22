@@ -431,8 +431,7 @@
         for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) c.strokeRect(i * cw, j * ch, cw, ch);
       }
       for (const [ctx, col, lw] of [
-        [c, "#112129", W / 190],
-        [c, "#fff", W / 350],
+        [c, rgb(G.box.color), G.box.width],
         [q, rgb(G.box.color), G.box.width],
       ]) {
         ctx.strokeStyle = col;
@@ -451,7 +450,16 @@
       el("coords").textContent =
         "x  " + x + "–" + (x + cw - 1) + " px   /   y  " + y + "–" + (y + ch - 1) + " px";
       el("bins").replaceChildren();
-      ["A 无关背景", "B 少量上下文", "C 空间参照", "D 重要证据", "E 核心证据"].forEach((label, j) => {
+      const LABELS = {
+        No: "No 可模糊屏蔽",
+        Yes: "Yes 保持清晰",
+        A: "A 无关背景",
+        B: "B 少量上下文",
+        C: "C 空间参照",
+        D: "D 重要证据",
+        E: "E 核心证据",
+      };
+      (D.levels || ["A", "B", "C", "D", "E"]).map((k) => LABELS[k] || k).forEach((label, j) => {
         const p = probs?.[j],
           row = document.createElement("div");
         row.className = "bin";
@@ -466,7 +474,7 @@
         el("bins").append(row);
       });
       el("debug").textContent =
-        "五档概率总量 " + fmt(mass, 5) + "  ·  重试 " + retries + (err ? "  ·  " + err : "");
+        "候选词概率总量 " + fmt(mass, 5) + "  ·  重试 " + retries + (err ? "  ·  " + err : "");
       if (loaded === pos) draw(frame, x, y);
     }
     function chart() {

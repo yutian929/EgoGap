@@ -138,14 +138,15 @@ def assemble(run, ids, cfg, fingerprint):
         scores.append(a)
         masks.append(b)
         if cfg.output.save_probabilities:
+            k = len(cfg.scoring.levels)
             rows = [json.loads(s) for s in (d / "cells.jsonl").read_text().splitlines()]
             p = np.array(
                 [
-                    [x["probs"][c] for c in cfg.scoring.levels] if x["valid"] else [np.nan] * 5
+                    [x["probs"][c] for c in cfg.scoring.levels] if x["valid"] else [np.nan] * k
                     for x in rows
                 ],
                 dtype=np.float32,
-            ).reshape(*shape, 5)
+            ).reshape(*shape, k)
             if not np.allclose(p[b] @ np.asarray(cfg.scoring.weights), a[b], atol=1e-6):
                 raise ValueError(f"Probability mismatch at frame {i}")
             probs.append(p)

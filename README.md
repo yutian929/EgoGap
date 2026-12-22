@@ -33,7 +33,7 @@ bash scripts/visualize.sh outputs/stack
 
 ## 处理流程与配置
 
-视频 → 全段采样 → 当前完整帧上的单格红框 → 独立批量打分 → 逐帧热力图与软标签。
+视频 → 全段采样 → 当前完整帧上的单格查询框（默认绿色） → 独立批量打分 → 逐帧热力图与软标签。
 
 默认值见 `configs/default.yaml`。`--config` 可覆盖部分字段，命令行参数优先。YAML 中相对路径从仓库根目录解析，命令行路径从当前工作目录解析。
 
@@ -42,11 +42,12 @@ bash scripts/visualize.sh outputs/stack
 | `context` | 均匀采样 16 帧，长边至多 448 像素。手选上下文时设 `sampling: manual` 并填写 `frame_indices` |
 | `annotation` | 从头到尾逐帧。可修改 `stride`、`start_frame`、`end_frame`（不含终点）或指定 `frames` |
 | `grid` | 16 列 × 9 行，无补边。原图宽高分别须被列数和行数整除，单格短边至少 16 像素 |
+| `grid.box.color` | 默认 `green`（纯绿）。支持颜色名、RGB 三元组或带引号的十六进制颜色，如 `[0, 255, 0]`、`"#00ff00"`。绘框、提示词和交互报告共用该值 |
 | `inference` | 每批 144 个独立请求，单词元解码，vLLM 复用共享前缀。显存不足可调小 `batch_size` |
-| `scoring` | 取 A–E 在首词元的原始概率。缺项或五档总概率低于 0.95 时重试一次，仍异常则记为无效 |
+| `scoring` | 取 `No` / `Yes` 在首词元的原始概率做二元 Softmax，得分即 `P(Yes)`。缺项或二元总概率低于 0.95 时重试一次，仍异常则记为无效 |
 | `visualization` | 每帧保存四联图与代表性查询图。启用 `save_all_queries` 会显著增加磁盘用量 |
 
-[评分规则](prompts/rubric.txt)从无关背景到核心证据分为五档。每格内部归一化后，按 0、0.25、0.5、0.75、1 加权求和。多格可以同时高分。分数表示模型对该区域可见信息的相关度判断。
+[评分规则](prompts/rubric.txt)按反事实清晰度判据分为 `No`（可模糊屏蔽，权重 0）与 `Yes`（必须保持清晰，权重 1）二元判断。每格内部独立对首词元 `No/Yes` 概率做 Softmax 归一化后输出连续相关度 `P(Yes) ∈ [0, 1]`，多格可以同时高分。
 
 ## 查看结果
 
@@ -54,7 +55,7 @@ bash scripts/visualize.sh outputs/stack
 |---|---|
 | `context/contact_sheet.jpg` | 全片采样、目标帧时间轴和上下文拼图 |
 | `frames/000000/` | 原图、预览、实际查询样例、分数和有效掩码。逐格详情在 `cells.jsonl`，计时在 `stats.json` |
-| `labels/` | 源帧顺序的相关度、有效掩码、五档概率、帧号和时间戳 |
+| `labels/` | 源帧顺序的相关度、有效掩码、候选词概率、帧号和时间戳 |
 | `visualization/` | 可离线打开的 `report.html`、`overlay.mp4` 和三栏对照 `comparison.mp4` |
 | `progress.json`、`run.log`、`gpu-*.log` | 进度、各卡状态与推理日志 |
 | `metadata.json`、`config.yaml`、`grid_config.json`、`prompt.txt`、`summary.json` | 视频与环境、运行配置快照、实际网格、模型输入模板和统计 |
@@ -66,7 +67,7 @@ import numpy as np
 p = Path("outputs/stack/labels")
 scores = np.load(p / "relevance.npy")       # float32 [T, 9, 16]
 valid = np.load(p / "valid_mask.npy")      # bool    [T, 9, 16]
-probs = np.load(p / "probabilities.npy")   # float32 [T, 9, 16, 5]
+probs = np.load(p / "probabilities.npy")   # float32 [T, 9, 16, 2]  (No, Yes)
 indices = np.load(p / "frame_indices.npy") # int64   [T]
 times = np.load(p / "timestamps.npy")      # float64 [T]，视频 PTS 秒
 ```

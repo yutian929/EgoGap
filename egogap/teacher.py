@@ -24,14 +24,15 @@ def build_messages(instruction, grid):
     def text(value):
         return {"type": "text", "text": value}
 
+    color = grid.cfg.box.color_description
     task, tail = read("query").split("{video}")
     rubric, tail = tail.split("{rubric}")
     query, reply = tail.split("{image}")
     content = [
         text(task.format(instruction=instruction)),
         {"type": "video"},
-        text(rubric + read("rubric") + "\n"),
-        text(query.strip().format(cols=grid.cfg.cols, rows=grid.cfg.rows)),
+        text(rubric + read("rubric").format(box_color=color) + "\n"),
+        text(query.strip().format(cols=grid.cfg.cols, rows=grid.cfg.rows, box_color=color)),
         {"type": "image"},
         text(reply.strip()),
     ]
@@ -50,8 +51,8 @@ class HindsightTeacher:
             self.processor.tokenizer.encode(ch, add_special_tokens=False)
             for ch in cfg.scoring.levels
         ]
-        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != 5:
-            raise ValueError("A-E must map to five distinct single tokens")
+        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(cfg.scoring.levels):
+            raise ValueError("Each scoring level must map to a distinct single token")
         self.letter_ids = dict(zip(cfg.scoring.levels, (t[0] for t in ids), strict=True))
         self.engine = LLM(
             model=str(m.path),

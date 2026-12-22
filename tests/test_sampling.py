@@ -55,7 +55,7 @@ class TestSampling(unittest.TestCase):
             cfg = load_config(file, {"annotation": {"stride": 2}})
             self.assertEqual(cfg.annotation.stride, 2)
             self.assertEqual(cfg.grid.box.width, 5)
-            self.assertEqual(cfg.grid.box.color, (255, 32, 32))
+            self.assertEqual(cfg.grid.box.color, (0, 255, 0))
             self.assertEqual(cfg.grid.cols, 16)
             for change in (
                 {"grid": {"row": 7}},

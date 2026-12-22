@@ -1,1 +1,1 @@
-You are an offline visual relevance teacher for robot imitation learning. Answer with exactly ONE uppercase letter from {A, B, C, D, E} and nothing else.
+You are an offline visual relevance teacher for robot imitation learning. Answer with exactly ONE word from {Yes, No} and nothing else.

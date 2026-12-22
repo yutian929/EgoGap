@@ -31,8 +31,35 @@ class TestGrid(unittest.TestCase):
         image = grid.query(original, k)
         self.assertEqual(original.getbbox(), None)
         self.assertEqual(grid.cell(k)["box"], [1200, 640, 1280, 720])
-        self.assertGreater(image.getpixel((639, 351))[0], 180)
+        r, g, b = image.getpixel((639, 351))
+        self.assertGreater(g, 180)
+        self.assertEqual((r, b), (0, 0))
         self.assertEqual(image.getpixel((620, 335)), (0, 0, 0))
+
+    def test_configured_box_and_prompt_agree(self):
+        for value, rgb, word in [
+            ("green", (0, 255, 0), "green"),
+            ("Blue", (0, 0, 255), "blue"),
+            ("#00Ff00", (0, 255, 0), "green"),
+            ([255, 255, 0], (255, 255, 0), "yellow"),
+            ([12, 99, 201], (12, 99, 201), "RGB(12, 99, 201)"),
+        ]:
+            with self.subTest(value=value):
+                cfg = load_config(overrides={"grid": {"box": {"color": value}}})
+                grid = Grid(512, 288, cfg.grid, 32)
+                image = grid.query(Image.new("RGB", (512, 288)), 17)
+                self.assertEqual(image.getpixel((32, 32)), rgb)
+                self.assertEqual(image.getpixel((42, 42)), (0, 0, 0))
+                self.assertEqual(grid.describe()["box"]["color"], list(rgb))
+                msg = str(build_messages("Pick up the bowl.", grid))
+                self.assertIn(f"thin {word} rectangle", msg)
+                self.assertIn(f"ignoring the {word} outline", msg)
+                self.assertNotIn("{box_color}", msg)
+
+    def test_invalid_box_color(self):
+        for value in ["unknown", "#00zz00", [0, 256, 0], [0, 255]]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                load_config(overrides={"grid": {"box": {"color": value}}})
 
     def test_invalid_grid(self):
         for size in [(1281, 720), (1280, 721), (64, 36)]:
