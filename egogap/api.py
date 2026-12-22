@@ -68,6 +68,8 @@ class EgoGap:
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("Provide a nonempty instruction")
         cfg = self.config
+        # Freeze the effective fraction in the run snapshot for reproducible resume.
+        cfg.model.gpu_memory_utilization = cfg.model.memory_fraction
         if target_frames is not None:
             cfg.annotation.frames = list(target_frames)
         is_video = isinstance(frames, (str, os.PathLike))
@@ -91,7 +93,7 @@ class EgoGap:
         if not (cfg.model.path / "config.json").is_file():
             raise ValueError(
                 f"Model not found at {cfg.model.path}. Set EGOGAP_MODEL, model.path or model="
-                " to a local Qwen3-VL directory."
+                " to qwen8b, qwen32b, rynn9b or a local model directory."
             )
         temporary = None
         if output is None:

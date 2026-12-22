@@ -1,15 +1,23 @@
-"""Qwen3-VL backend. Only workers import the GPU libraries."""
+"""Qwen3-VL and RynnBrain hindsight teacher. Only workers import GPU libraries."""
 
 import hashlib
 import json
 from pathlib import Path
 
-from .config import PACKAGE
+from .config import MODEL_NAMES, PACKAGE
 from .scoring import extract
 
 
+def processor_path(path):
+    """Select the same processor file for geometry checks and resume integrity."""
+    root = Path(path)
+    legacy = root / "preprocessor_config.json"
+    return legacy if legacy.is_file() else root / "processor_config.json"
+
+
 def model_info(path):
-    processor = json.loads((Path(path) / "preprocessor_config.json").read_text())
+    processor = json.loads(processor_path(path).read_text())
+    processor = processor.get("image_processor", processor)
     vision = json.loads((Path(path) / "config.json").read_text())["vision_config"]
     patch, merge = vision["patch_size"], vision["spatial_merge_size"]
     if (patch, merge) != (processor["patch_size"], processor["merge_size"]):
@@ -54,16 +62,22 @@ class HindsightTeacher:
         if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(cfg.scoring.levels):
             raise ValueError("Each scoring level must map to a distinct single token")
         self.letter_ids = dict(zip(cfg.scoring.levels, (t[0] for t in ids), strict=True))
+        # Limit the internal prefill batch on a single 80 GB GPU. This does not
+        # change the number of cells sent to predict() or their order.
+        engine_options = {}
+        if m.path.name in (MODEL_NAMES["qwen32b"], MODEL_NAMES["rynn9b"]):
+            engine_options.update(enforce_eager=True, max_num_batched_tokens=4096, max_num_seqs=16)
         self.engine = LLM(
             model=str(m.path),
             dtype=m.dtype,
-            gpu_memory_utilization=m.gpu_memory_utilization,
+            gpu_memory_utilization=m.memory_fraction,
             max_model_len=m.max_model_len,
             enable_prefix_caching=m.prefix_caching,
             limit_mm_per_prompt={"image": 1, "video": 1},
             mm_processor_cache_gb=4,
             max_logprobs=20,
             disable_log_stats=True,
+            **engine_options,
         )
         opts = {"temperature": inf.temperature, "max_tokens": inf.max_tokens}
         self.sampling = SamplingParams(**opts, logprobs=inf.logprobs)
@@ -76,8 +90,11 @@ class HindsightTeacher:
         digest = hashlib.sha256(data)
         digest.update(json.dumps(metadata, sort_keys=True).encode())
         self.video_id = digest.hexdigest()
+        # RynnBrain1.1 otherwise opens a reasoning turn. Qwen3-VL has no such option.
+        template = self.processor.chat_template or ""
+        options = {"enable_thinking": False} if "enable_thinking" in template else {}
         self.prompt = self.processor.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
+            messages, tokenize=False, add_generation_prompt=True, **options
         )
 
     def _generate(self, images, sampling):

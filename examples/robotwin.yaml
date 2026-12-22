@@ -2,9 +2,13 @@
 # 在仓库根目录运行 python -m examples.robotwin_sampling --episode 0 可预览帧号，无需加载模型。
 # 临时对比均匀采样可在命令末尾加 --sampling uniform -n 8。指定 --output 后才会执行标注。
 
-# 模型路径可通过 EGOGAP_MODEL 指定。下面的显存预算按 80 GB A800 调试。
+# 默认沿用 EGOGAP_MODEL 或内置的 qwen8b。取消 path 的注释即可指定模型。
 model:
-  gpu_memory_utilization: 0.36  # 每张卡分给 vLLM 的显存比例，需容纳模型、推理和缓存
+  # path: rynn9b                # qwen8b、qwen32b、rynn9b 或本地权重目录
+  gpu_memory_utilization:       # 单张 80 GB A800 的显存预算，随 path 一起切换
+    qwen8b: 0.36
+    qwen32b: 0.94
+    rynn9b: 0.46
   max_model_len: 8192           # 单条请求的 token 上限，增大上下文帧数时需留意
 
 # 只需调整以下两项即可切换采样方法和总帧数。

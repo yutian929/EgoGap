@@ -16,7 +16,7 @@ print(result.valid_mask.mean())
 
 ## 安装
 
-在仓库根目录选择一种安装方式。使用 Linux 和 Python 3.12。GPU 标注还需要 NVIDIA GPU 和本地 Qwen3-VL-8B-Instruct 权重。
+在仓库根目录选择一种安装方式。使用 Linux 和 Python 3.12。GPU 标注还需要 NVIDIA GPU 和所选模型的本地权重。
 
 ```bash
 # 读取结果、生成报告或运行 CPU 测试
@@ -26,7 +26,26 @@ python -m pip install -e .
 python -m pip install -e '.[vllm]'
 ```
 
-使用 `egogap.EgoGap(model="/path/to/Qwen3-VL-8B-Instruct")` 指定本地模型。也可以设置环境变量 `EGOGAP_MODEL`，或将权重目录放在 Python 环境的 `share/egogap/Qwen3-VL-8B-Instruct` 下。模型在第一次标注时加载。
+## 选择离线 Teacher
+
+在 YAML 里改 `model.path` 即可切换模型。采样、网格、评分和输出格式保持一致。
+
+```yaml
+model:
+  path: rynn9b
+```
+
+| `model.path` | 本地权重目录名 | RoboTwin 示例的单卡显存比例 |
+|---|---|---:|
+| `qwen8b`（默认） | `Qwen3-VL-8B-Instruct` | 0.36 |
+| `qwen32b` | `Qwen3-VL-32B-Instruct` | 0.94 |
+| `rynn9b` | `RynnBrain1.1-9B` | 0.46 |
+
+也可用 `egogap.EgoGap(model="rynn9b")` 或环境变量 `EGOGAP_MODEL=rynn9b`。程序优先从当前工作目录查找表中的权重目录，然后查找当前 Python 环境的 `share/egogap/`。也可以直接传本地路径，如 `egogap.EgoGap(model="/path/to/RynnBrain1.1-9B")`。模型在第一次标注时加载，切换时新建 `EgoGap` 实例并使用新的输出目录。
+
+[RoboTwin 示例](examples/robotwin.yaml)的预算针对 80 GB A800。每张卡需要装下完整模型，多卡按标注帧分工。通用配置和示例都可按模型设置 `model.gpu_memory_utilization`，也可沿用单个数值覆盖所有模型。自定义目录名无法匹配表中名称时，默认使用 0.88。实际比例可查看 `teacher.config.model.memory_fraction`，也保存在运行目录的 `config.yaml`。
+
+三个模型使用各自的分词器读取 No、Yes 两个候选词的概率。RynnBrain1.1 自动关闭思考模式，使首个生成词直接参与打分。断点续跑会校验本次使用的视觉预处理配置。模型的分数分布可能不同，共用筛选阈值前建议先抽查标注。
 
 ## 配置
 

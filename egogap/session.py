@@ -16,7 +16,7 @@ import yaml
 
 from .config import PACKAGE
 from .grid import Grid
-from .teacher import build_messages, model_info
+from .teacher import build_messages, model_info, processor_path
 from .video import Video, sha256
 from .visualization.frame import palette, strip_context
 from .writer import atomic_text, read_json, write_json
@@ -95,7 +95,7 @@ def environment():
 def initialize(run, cfg, source, instruction, *, context_ids=None):
     info = model_info(cfg.model.path)
     info["config_sha256"] = sha256(cfg.model.path / "config.json")
-    info["processor_sha256"] = sha256(cfg.model.path / "preprocessor_config.json")
+    info["processor_sha256"] = sha256(processor_path(cfg.model.path))
     if cfg.visualization.enabled:
         palette(cfg.visualization.colormap)
     video = source if isinstance(source, Video) else Video.inspect(source)
@@ -141,7 +141,7 @@ def verify_resume(run, cfg):
         or sha256(run / "context" / "video.npy") != meta["context_sha256"]
         or read_json(run / "context" / "sampling.json") != meta["sampling"]
         or sha256(cfg.model.path / "config.json") != meta["model"]["config_sha256"]
-        or sha256(cfg.model.path / "preprocessor_config.json") != meta["model"]["processor_sha256"]
+        or sha256(processor_path(cfg.model.path)) != meta["model"]["processor_sha256"]
     ):
         raise ValueError(
             "Run inputs/configuration changed. Restore the originals or start a new run."

@@ -19,8 +19,14 @@ from pydantic import (
 )
 
 PACKAGE = Path(__file__).resolve().parent
+MODEL_NAMES = {
+    "qwen8b": "Qwen3-VL-8B-Instruct",
+    "qwen32b": "Qwen3-VL-32B-Instruct",
+    "rynn9b": "RynnBrain1.1-9B",
+}
 Unit = Annotated[float, Field(ge=0, le=1)]
 Pixel = Annotated[int, Field(ge=0, le=255)]
+MemoryFraction = Annotated[float, Field(gt=0, le=1)]
 
 
 class Settings(BaseModel):
@@ -31,9 +37,29 @@ class Model(Settings):
     path: Path
     dtype: Literal["bfloat16", "float16", "auto"]
     gpu: str
-    gpu_memory_utilization: Annotated[float, Field(gt=0, le=1)]
+    gpu_memory_utilization: (
+        MemoryFraction | dict[Literal["qwen8b", "qwen32b", "rynn9b"], MemoryFraction]
+    )
     max_model_len: PositiveInt
     prefix_caching: bool
+
+    @field_validator("path", mode="before")
+    @classmethod
+    def model_path(cls, value):
+        if isinstance(value, (str, Path)):
+            return MODEL_NAMES.get(str(value), value)
+        return value
+
+    @property
+    def memory_fraction(self) -> float:
+        # Resolve after all overrides, including EgoGap(model=..., config=cfg).
+        budget = self.gpu_memory_utilization
+        if isinstance(budget, float):
+            return budget
+        for key, name in MODEL_NAMES.items():
+            if self.path.name == name:
+                return budget.get(key, 0.88)
+        return 0.88
 
     @field_validator("gpu", mode="before")
     @classmethod
