@@ -9,12 +9,12 @@ import subprocess
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 import numpy as np
 import yaml
 
-from .config import ROOT
+from .config import PACKAGE
 from .grid import Grid
 from .teacher import build_messages, model_info
 from .video import Video, sha256
@@ -56,18 +56,28 @@ def signature(cfg, meta, messages):
 
 
 def environment():
-    try:
-        commit = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = None
+    def installed(name):
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            return None
+
+    root = PACKAGE.parent
+    commit = None
+    if (root / ".git").exists():
+        try:
+            commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
     return {
         "python": platform.python_version(),
         "git": commit,
         "packages": {
-            name: version(name)
+            name: installed(name)
             for name in (
+                "egogap",
                 "av",
                 "numpy",
                 "pydantic",
@@ -78,9 +88,7 @@ def environment():
                 "matplotlib",
             )
         },
-        "source": {
-            str(p.relative_to(ROOT)): sha256(p) for p in sorted((ROOT / "egogap").rglob("*.py"))
-        },
+        "source": {str(p.relative_to(root)): sha256(p) for p in sorted(PACKAGE.rglob("*.py"))},
     }
 
 
@@ -90,8 +98,8 @@ def initialize(run, cfg, source, instruction):
     info["processor_sha256"] = sha256(cfg.model.path / "preprocessor_config.json")
     if cfg.visualization.enabled:
         palette(cfg.visualization.colormap)
-    log.info("Inspecting %s", source)
-    video = Video.inspect(source)
+    video = source if isinstance(source, Video) else Video.inspect(source)
+    log.info("Inspecting %s", video.path)
     ids = video.targets(cfg.annotation)
     grid = Grid(video.width, video.height, cfg.grid, info["factor"])
     context, sampling = video.context(cfg.context)
@@ -106,7 +114,10 @@ def initialize(run, cfg, source, instruction):
     meta = {
         "created": timestamp(),
         "instruction": instruction,
-        "video": {**asdict(video), "path": str(video.path)},
+        "video": {
+            **asdict(video),
+            "path": video.path.name if video.kind == "rgb" else str(video.path),
+        },
         "model": info,
         "sampling": sampling,
         "indices": ids,
@@ -126,7 +137,7 @@ def verify_resume(run, cfg):
     messages = read_json(run / "messages.json")
     if (
         signature(cfg, meta, messages) != meta["fingerprint"]
-        or sha256(meta["video"]["path"]) != meta["video"]["sha256"]
+        or sha256(run / meta["video"]["path"]) != meta["video"]["sha256"]
         or sha256(run / "context" / "video.npy") != meta["context_sha256"]
         or read_json(run / "context" / "sampling.json") != meta["sampling"]
         or sha256(cfg.model.path / "config.json") != meta["model"]["config_sha256"]

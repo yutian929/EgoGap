@@ -1,13 +1,16 @@
 """Validated defaults, user overrides, and effective run settings."""
 
+import os
 import re
+import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, field_validator
 
-ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = Path(__file__).resolve().parent
 Unit = Annotated[float, Field(ge=0, le=1)]
 Pixel = Annotated[int, Field(ge=0, le=255)]
 
@@ -163,6 +166,13 @@ class Config(Settings):
     output: Output
     logging: Logging
 
+    def save(self, path: str | Path) -> Path:
+        """Export resolved settings to a new YAML file."""
+        destination = Path(path).expanduser()
+        with destination.open("x", encoding="utf-8") as stream:
+            yaml.safe_dump(self.model_dump(mode="json"), stream, sort_keys=False)
+        return destination
+
     @classmethod
     def from_run(cls, run: Path):
         """Load the saved snapshot independently of the current defaults."""
@@ -177,15 +187,32 @@ def merge(base, changes):
             base[key] = value
 
 
-def load_config(path=None, overrides=None):
-    raw = yaml.safe_load((ROOT / "configs/default.yaml").read_text())
-    if path:
-        user = yaml.safe_load(Path(path).read_text())
+def load_config(path: str | Path | dict | Config | None = None, overrides=None) -> Config:
+    """Build independent settings from defaults and optional YAML, dict or Config."""
+    if isinstance(path, Config):
+        path = path.model_dump()
+    raw = yaml.safe_load((PACKAGE / "configs/default.yaml").read_text())
+    if os.environ.get("EGOGAP_MODEL"):
+        raw["model"]["path"] = os.environ["EGOGAP_MODEL"]
+    if path is not None:
+        try:
+            user = (
+                deepcopy(path)
+                if isinstance(path, dict)
+                else yaml.safe_load(Path(path).expanduser().read_text())
+            )
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Invalid YAML in {path}: {exc}") from exc
         if not isinstance(user, dict):
             raise ValueError("Config must be a YAML mapping")
         merge(raw, user)
     merge(raw, overrides or {})
     cfg = Config.model_validate(raw)
-    cfg.model.path = (ROOT / cfg.model.path.expanduser()).resolve()
-    cfg.output.root = (ROOT / cfg.output.root.expanduser()).resolve()
+    model = cfg.model.path.expanduser()
+    if len(model.parts) == 1 and not model.exists():
+        installed = Path(sys.prefix) / "share" / "egogap" / model
+        if installed.is_dir():
+            model = installed
+    cfg.model.path = model.resolve()
+    cfg.output.root = cfg.output.root.expanduser().resolve()
     return cfg

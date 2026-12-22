@@ -1,5 +1,8 @@
 """One model and a disjoint list of targets per local GPU."""
 
+import json
+import os
+import socket
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,10 +39,10 @@ def batches(frames, grid):
             yield idx, frame, *job.result()
 
 
-def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None):
+def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, teacher=None):
     meta = read_json(run / "metadata.json")
     cfg = Config.from_run(run)
-    video = Video.from_metadata(meta["video"])
+    video = Video.from_metadata(meta["video"], run)
     grid = Grid(video.width, video.height, cfg.grid, meta["model"]["factor"])
     context = np.load(run / "context" / "video.npy"), meta["sampling"]
     jobs = read_json(run / "jobs.json")[shard]
@@ -48,7 +51,8 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None):
     state = {"gpu": device, "count": 0, "total": len(ids), "phase": "loading"}
     write_json(state_path, state)
     t = time.perf_counter()
-    teacher = teacher_cls(cfg)
+    if teacher is None:
+        teacher = teacher_cls(cfg)
     teacher.prepare(context, read_json(run / "messages.json"))
     state.update(phase="annotating", model_load_s=time.perf_counter() - t)
     if shard == 0:
@@ -79,7 +83,27 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None):
         )
     state["phase"] = "done"
     write_json(state_path, state)
+    return teacher
+
+
+def serve(channel):
+    teacher = None
+    while True:
+        payload, fds, _, _ = socket.recv_fds(channel, 65536, 2)
+        if not payload:
+            return
+        lock, log = fds
+        try:
+            os.dup2(log, 1)
+            os.dup2(log, 2)
+            run, shard, folder = json.loads(payload)
+            # Only the input and target frames change across calls on one EgoGap instance.
+            teacher = run_worker(Path(run), shard, status_dir=Path(folder), teacher=teacher)
+        finally:
+            os.close(log)
+            os.close(lock)
 
 
 if __name__ == "__main__":
-    run_worker(Path(sys.argv[1]), int(sys.argv[2]), status_dir=Path(sys.argv[3]))
+    with socket.socket(fileno=int(sys.argv[1])) as channel:
+        serve(channel)

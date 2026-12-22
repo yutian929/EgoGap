@@ -1,7 +1,9 @@
 """Stream video in presentation order. Context and targets are independent."""
 
 import hashlib
+import math
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import av
@@ -25,10 +27,52 @@ class Video:
     time_base: str
     fallback_count: int
     sha256: str
+    kind: str = "video"
 
     @classmethod
-    def from_metadata(cls, info):
-        return cls(**{**info, "path": Path(info["path"])})
+    def from_metadata(cls, info, run):
+        # Store array inputs relative to the run so saved runs can move.
+        return cls(**{**info, "path": run / info["path"]})
+
+    @classmethod
+    def snapshot(cls, run, frames, fps):
+        """Persist raw RGB once for deterministic, independently readable GPU shards."""
+        if fps is None or isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("RGB input requires a positive, finite fps")
+        if isinstance(frames, (list, tuple)):
+            if not frames or not all(isinstance(im, Image.Image) for im in frames):
+                raise ValueError("Expected a nonempty list of PIL images")
+            if any(im.size != frames[0].size for im in frames):
+                raise ValueError("All PIL images must have the same size")
+            shape = (len(frames), frames[0].height, frames[0].width, 3)
+        elif isinstance(frames, np.ndarray):
+            shape = frames.shape
+            if frames.dtype != np.uint8 or len(shape) != 4 or shape[3] != 3 or not all(shape):
+                raise ValueError("Expected nonempty uint8 RGB frames of shape [T, H, W, 3]")
+        else:
+            raise TypeError("Expected a video path, uint8 RGB array, or list of PIL images")
+        count, h, w, _ = shape
+        source = run / "input.npy"
+        if isinstance(frames, np.ndarray):
+            np.save(source, frames, allow_pickle=False)
+        else:
+            out = np.lib.format.open_memmap(source, mode="w+", dtype=np.uint8, shape=shape)
+            for i, frame in enumerate(frames):
+                out[i] = np.asarray(frame.convert("RGB"))
+            del out
+        fps = float(fps)
+        return cls(
+            source,
+            w,
+            h,
+            fps,
+            [i / fps for i in range(count)],
+            list(range(count)),
+            str(Fraction(1 / fps).limit_denominator(1_000_000)),
+            0,
+            sha256(source),
+            "rgb",
+        )
 
     @property
     def count(self):
@@ -82,6 +126,11 @@ class Video:
 
     def frames(self, indices):
         if not indices:
+            return
+        if self.kind == "rgb":
+            data = np.load(self.path, mmap_mode="r", allow_pickle=False)
+            for i in indices:
+                yield i, Image.fromarray(data[i])
             return
         pending = iter(indices)
         want = next(pending)

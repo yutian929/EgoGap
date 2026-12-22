@@ -1,6 +1,6 @@
-# Paths are resolved from the project root. CLI paths are relative to your shell.
+# Paths are relative to the caller. Set EGOGAP_MODEL to point to local model weights.
 model:
-  path: /mnt/cpfs/zbl-cpfs-new/Models/Qwen3-VL-8B-Instruct
+  path: Qwen3-VL-8B-Instruct
   dtype: bfloat16
   gpu: "0"                 # Comma-separated local GPU IDs
   gpu_memory_utilization: 0.88

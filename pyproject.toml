@@ -1,15 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "egogap"
 version = "0.1.0"
-description = "Offline hindsight relevance supervision with Qwen3-VL"
+description = "Offline visual relevance labels from demonstrations"
+readme = "README.md"
 requires-python = ">=3.12"
-dynamic = ["dependencies"]
+dependencies = [
+    "av>=14",
+    "numpy>=1.26",
+    "Pillow>=10.1",
+    "matplotlib>=3.8",
+    "pydantic>=2.7,<3",
+    "PyYAML>=6",
+    "tqdm>=4.65",
+]
+
+[project.optional-dependencies]
+vllm = ["vllm==0.35.0", "transformers==5.25.1", "torch==2.14.0", "torchvision==0.29.2"]
 
 [tool.setuptools]
 packages = ["egogap", "egogap.visualization"]
 
-[tool.setuptools.dynamic]
-dependencies = {file = ["requirements.txt"]}
+[tool.setuptools.package-data]
+egogap = ["configs/*.yaml", "prompts/*.txt", "visualization/*.html"]
 
 [tool.ruff]
 line-length = 100

@@ -1,16 +1,18 @@
 """Single-host frame sharding with one isolated model per GPU."""
 
+import json
 import logging
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
 from contextlib import suppress
+from importlib.util import find_spec
 
 from tqdm import tqdm
 
-from .config import ROOT
 from .session import timestamp
 from .writer import read_json, write_json
 
@@ -29,36 +31,62 @@ def gpu_memory(gpus):
         return {}
 
 
-def start_worker(run, k, gpu, status_dir, lock_fd):
-    env = dict(
-        os.environ,
-        CUDA_VISIBLE_DEVICES=gpu,
-        HF_HUB_OFFLINE="1",
-        TOKENIZERS_PARALLELISM="false",
-        VLLM_WORKER_MULTIPROC_METHOD="spawn",
-        OMP_NUM_THREADS="2",
-    )
-    with (run / f"gpu-{gpu}.log").open("a") as output:
-        return subprocess.Popen(
-            [
-                sys.executable,
-                "-u",
-                "-m",
-                "egogap.worker",
-                str(run),
-                str(k),
-                str(status_dir),
-            ],
-            env=env,
-            cwd=ROOT,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            pass_fds=(lock_fd,),
-        )
+class WorkerPool:
+    """One lazy process per GPU. Only paths and file descriptors cross the socket."""
+
+    def __init__(self):
+        self.workers = {}
+
+    def submit(self, run, k, gpu, status_dir, lock_fd):
+        if find_spec("vllm") is None:
+            raise RuntimeError("GPU inference requires the vllm extra. Install 'egogap[vllm]'.")
+        with (run / f"gpu-{gpu}.log").open("a") as output:
+            if gpu not in self.workers:
+                env = dict(
+                    os.environ,
+                    CUDA_VISIBLE_DEVICES=gpu,
+                    HF_HUB_OFFLINE="1",
+                    TOKENIZERS_PARALLELISM="false",
+                    VLLM_WORKER_MULTIPROC_METHOD="spawn",
+                    OMP_NUM_THREADS="2",
+                )
+                parent, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
+                with child:
+                    process = subprocess.Popen(
+                        [sys.executable, "-u", "-m", "egogap.worker", str(child.fileno())],
+                        pass_fds=(child.fileno(),),
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=output,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                self.workers[gpu] = process, parent
+            process, channel = self.workers[gpu]
+            task = json.dumps([str(run), k, str(status_dir)]).encode()
+            # The worker holds this run's lock even if the parent exits unexpectedly.
+            socket.send_fds(channel, [task], [lock_fd, output.fileno()])
+            return process
+
+    def close(self, *, abort=False):
+        workers, self.workers = self.workers, {}
+        for process, channel in workers.values():
+            channel.close()
+            if abort and process.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+        for process, _ in workers.values():
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
 
 
-def annotate(run, cfg, pending, total, lock_fd, status_dir):
+def annotate(run, cfg, pending, total, lock_fd, status_dir, pool=None):
+    owned = pool is None
+    pool = pool or WorkerPool()
     gpus = cfg.model.gpu.split(",")[: len(pending)]
     jobs = [{"gpu": gpu, "indices": pending[k :: len(gpus)]} for k, gpu in enumerate(gpus)]
     write_json(run / "jobs.json", jobs)
@@ -76,12 +104,12 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
     )
     try:
         for k, gpu in enumerate(gpus):
-            processes.append(start_worker(run, k, gpu, status_dir, lock_fd))
+            processes.append(pool.submit(run, k, gpu, status_dir, lock_fd))
         last = -1
         while True:
             codes = [p.poll() for p in processes]
             for gpu, code in zip(gpus, codes, strict=True):
-                if code not in (0, None):
+                if code is not None:
                     raise RuntimeError(
                         f"Worker on GPU {gpu} exited {code}. See {run}/gpu-{gpu}.log"
                     )
@@ -99,7 +127,8 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
                     peak[gpu] = max(peak.get(gpu, 0), mem)
                 last_sample = now
             done = initial + sum(s["count"] for s in states)
-            if done != last or all(x == 0 for x in codes):
+            finished = all(s["phase"] == "done" for s in states)
+            if done != last or finished:
                 updated = [
                     s["last"] for s, old in zip(states, previous, strict=True) if s["count"] > old
                 ]
@@ -136,23 +165,17 @@ def annotate(run, cfg, pending, total, lock_fd, status_dir):
                     )
                 bar.update(done - bar.n)
                 last = done
-            if all(x == 0 for x in codes):
+            if finished:
                 if done != total:
                     raise RuntimeError("Worker exited without finishing its assignment")
                 for k, state in enumerate(states):
                     write_json(run / f"worker-{k}.json", state)
                 return peak, states
             time.sleep(1)
+    except BaseException:
+        pool.close(abort=True)
+        raise
     finally:
         bar.close()
-        for p in processes:
-            if p.poll() is None:
-                with suppress(ProcessLookupError):
-                    os.killpg(p.pid, signal.SIGTERM)
-        for p in processes:
-            try:
-                p.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                with suppress(ProcessLookupError):
-                    os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
+        if owned:
+            pool.close()

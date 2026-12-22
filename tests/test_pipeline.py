@@ -150,13 +150,12 @@ class TestPipeline(unittest.TestCase):
         self.annotate([2])
         self.cfg.model.gpu = "0,1,2,3"
 
-        def start(args, **kwargs):
-            shard = int(args[-2])
-            run_worker(self.run, shard, FakeTeacher, status_dir=Path(args[-1]))
-            return Mock(poll=Mock(return_value=0))
+        def start(run, shard, gpu, status_dir, lock):
+            run_worker(run, shard, FakeTeacher, status_dir=status_dir)
+            return Mock(poll=Mock(return_value=None))
 
         with (
-            patch("egogap.parallel.subprocess.Popen", side_effect=start),
+            patch("egogap.parallel.WorkerPool.submit", side_effect=start),
             patch("egogap.parallel.gpu_memory", return_value={}),
         ):
             execute(self.run, self.cfg)

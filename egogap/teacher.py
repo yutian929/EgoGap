@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .config import ROOT
+from .config import PACKAGE
 from .scoring import extract
 
 
@@ -19,7 +19,7 @@ def model_info(path):
 
 def build_messages(instruction, grid):
     def read(name):
-        return (ROOT / "prompts" / f"{name}.txt").read_text().strip()
+        return (PACKAGE / "prompts" / f"{name}.txt").read_text().strip()
 
     def text(value):
         return {"type": "text", "text": value}
@@ -67,7 +67,7 @@ class HindsightTeacher:
         )
         opts = {"temperature": inf.temperature, "max_tokens": inf.max_tokens}
         self.sampling = SamplingParams(**opts, logprobs=inf.logprobs)
-        # On retry ask vLLM for the exact five entries, without masking the vocabulary.
+        # On retry ask vLLM for the configured token IDs, without masking the vocabulary.
         self.retry = SamplingParams(**opts, logprob_token_ids=list(self.letter_ids.values()))
 
     def prepare(self, context, messages):

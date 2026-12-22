@@ -2,6 +2,7 @@
 
 import logging
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -40,15 +41,26 @@ def summarize(stats):
     }
 
 
-def execute(run, cfg, source=None, instruction=None):
+@contextmanager
+def run_log(run, level):
+    # Leave the embedding application's root logger and handlers untouched.
+    logger = logging.getLogger("egogap")
+    previous = logger.level
+    handler = logging.FileHandler(run / "run.log")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.setLevel(level)
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+        logger.setLevel(previous)
+
+
+def execute(run, cfg, source=None, instruction=None, *, pool=None):
     started = time.perf_counter()
-    with locked(run) as lock_fd:
-        logging.basicConfig(
-            level=cfg.logging.level,
-            format="%(asctime)s %(levelname)s %(message)s",
-            handlers=[logging.FileHandler(run / "run.log"), logging.StreamHandler()],
-            force=True,
-        )
+    with locked(run) as lock_fd, run_log(run, cfg.logging.level):
         log.info("Output %s", run)
         try:
             meta = initialize(run, cfg, source, instruction) if source else verify_resume(run, cfg)
@@ -73,7 +85,7 @@ def execute(run, cfg, source=None, instruction=None):
                 # Atomic replacements on CPFS can invalidate handles in a concurrent reader.
                 # Only the parent publishes progress to the persistent run directory.
                 with TemporaryDirectory(prefix="egogap-status-", dir="/tmp") as folder:
-                    peak, states = annotate(run, cfg, pending, count, lock_fd, Path(folder))
+                    peak, states = annotate(run, cfg, pending, count, lock_fd, Path(folder), pool)
             else:
                 previous = (
                     read_json(run / "summary.json") if (run / "summary.json").exists() else {}
@@ -116,7 +128,7 @@ def execute(run, cfg, source=None, instruction=None):
                 run,
             )
         except BaseException:
-            log.exception("Stopped. Completed frames remain available for --resume.")
+            log.exception("Stopped. Resume saved progress with egogap.resume(path).")
             path = run / "progress.json"
             state = read_json(path) if path.exists() else {}
             write_json(path, {**state, "phase": "interrupted", "updated": timestamp()})

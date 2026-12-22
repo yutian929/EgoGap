@@ -1,0 +1,19 @@
+# 320 × 240 头部相机。这里只覆盖与默认配置不同的参数。
+# 模型路径可以通过 EGOGAP_MODEL 指定。显存比例按 80 GB A800 调试。
+model:
+  gpu_memory_utilization: 0.36
+  max_model_len: 8192
+grid:
+  cols: 16
+  rows: 12
+  box:
+    width: 2
+inference:
+  batch_size: 192
+# 以下为常用可选项，可取消注释修改。
+# context:
+#   num_frames: 16
+# annotation:
+#   stride: 5
+# visualization:
+#   enabled: false

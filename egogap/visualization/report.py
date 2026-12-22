@@ -1,6 +1,5 @@
 """Export a portable HTML inspector and two MP4s. No vLLM import or GPU needed."""
 
-import argparse
 import base64
 import io
 import json
@@ -35,7 +34,7 @@ def rgb_frames(run, meta, cfg):
             with Image.open(frame_dir(run, i) / "rgb.jpg") as src:
                 yield i, src.convert("RGB")
     else:
-        v = Video.from_metadata(meta["video"])
+        v = Video.from_metadata(meta["video"], run)
         if sha256(v.path) != v.sha256:
             raise ValueError("Source video changed")
         yield from v.frames(meta["indices"])
@@ -116,20 +115,13 @@ def export(run, meta, cfg, stats, summary):
     log.info("Exported %s", out)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("run", type=Path)
-    args = p.parse_args()
-
-    run = args.run.resolve(strict=True)
+def visualize(run):
+    """Regenerate the interactive report and both MP4s without loading a model."""
+    run = Path(run).resolve(strict=True)
     with locked(run):
-        logging.basicConfig(level=logging.INFO)
         meta = read_json(run / "metadata.json")
         cfg = Config.from_run(run)
         cfg.visualization.export_html = cfg.visualization.export_video = True
         stats = [read_json(frame_dir(run, i) / "stats.json") for i in meta["indices"]]
         export(run, meta, cfg, stats, read_json(run / "summary.json"))
-
-
-if __name__ == "__main__":
-    main()
+    return run / "visualization" / "report.html"
