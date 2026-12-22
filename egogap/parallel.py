@@ -87,7 +87,7 @@ class WorkerPool:
 def annotate(run, cfg, pending, total, lock_fd, status_dir, pool=None):
     owned = pool is None
     pool = pool or WorkerPool()
-    gpus = cfg.model.gpu.split(",")[: len(pending)]
+    gpus = cfg.teacher.gpu.split(",")[: len(pending)]
     jobs = [{"gpu": gpu, "indices": pending[k :: len(gpus)]} for k, gpu in enumerate(gpus)]
     write_json(run / "jobs.json", jobs)
     processes = []

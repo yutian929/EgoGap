@@ -43,7 +43,7 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, tea
     meta = read_json(run / "metadata.json")
     cfg = Config.from_run(run)
     video = Video.from_metadata(meta["video"], run)
-    grid = Grid(video.width, video.height, cfg.grid, meta["model"]["factor"])
+    grid = Grid(video.width, video.height, cfg.teacher.grid, meta["model"]["factor"])
     context = np.load(run / "context" / "video.npy"), meta["sampling"]
     jobs = read_json(run / "jobs.json")[shard]
     device, ids = jobs["gpu"], jobs["indices"]
@@ -59,7 +59,7 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, tea
         atomic_text(run / "prompt.txt", teacher.prompt)
         write_json(run / "token_ids.json", teacher.letter_ids)
     for i, rgb, images, prep in batches(video.frames(ids), grid):
-        if not state["count"] and cfg.inference.warmup:
+        if not state["count"] and cfg.teacher.inference.warmup:
             t = time.perf_counter()
             state["warmup"] = teacher.predict(images[:1])[0]
             state["warmup_s"] = time.perf_counter() - t

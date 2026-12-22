@@ -42,9 +42,12 @@ class TestAPI(unittest.TestCase):
         self.config.write_text(
             yaml.safe_dump(
                 {
-                    "model": {"path": str(self.root), "gpu": "2"},
-                    "context": {"num_frames": 2},
-                    "grid": {"cols": 4, "rows": 3, "box": {"color": "blue", "width": 2}},
+                    "teacher": {
+                        "model": str(self.root),
+                        "gpu": "2",
+                        "context": {"num_frames": 2},
+                        "grid": {"cols": 4, "rows": 3, "box": {"color": "blue", "width": 2}},
+                    },
                     "visualization": {"enabled": False},
                     "output": {"save_rgb": False},
                     "logging": {"progress_bar": False},
@@ -57,36 +60,38 @@ class TestAPI(unittest.TestCase):
 
     def test_partial_config_and_api_overrides(self):
         with (
-            patch.dict(os.environ, EGOGAP_MODEL="/unused"),
+            patch.dict(os.environ, EGOGAP_TEACHER_MODEL="/unused"),
             EgoGap(config=self.config, gpu=0, grid=(8, 6)) as teacher,
         ):
             cfg = teacher.config
-            self.assertEqual(cfg.model.path, self.root)
-            self.assertEqual(cfg.model.gpu, "0")
+            self.assertEqual(cfg.model_path, self.root)
+            self.assertEqual(cfg.gpu, "0")
             self.assertEqual((cfg.grid.cols, cfg.grid.rows), (8, 6))
             self.assertEqual(cfg.grid.box.color_description, "blue")
-            cfg.model.gpu = "9"
-            self.assertEqual(teacher.config.model.gpu, "0")
-        self.assertEqual(load_config({"grid": {"box": {"color": "cyan"}}}).grid.box.width, 4)
+            cfg.gpu = "9"
+            self.assertEqual(teacher.config.gpu, "0")
+        self.assertEqual(
+            load_config({"teacher": {"grid": {"box": {"color": "cyan"}}}}).teacher.grid.box.width, 4
+        )
         with self.assertRaises(ValueError):
-            load_config({"grid": {"columns": 3}})
+            load_config({"teacher": {"grid": {"columns": 3}}})
         with self.assertRaises(ValueError):
-            EgoGap(config={"grid": {"rows": 0}})
+            EgoGap(config={"teacher": {"grid": {"rows": 0}}})
 
     def test_config_round_trip_and_independent_instances(self):
-        self.assertEqual(egogap.load_config().grid.cols, 16)
+        self.assertEqual(egogap.load_config().teacher.grid.cols, 16)
         cfg = egogap.load_config(self.config)
         self.assertIsInstance(cfg, egogap.Config)
-        cfg.grid.box.width = 3
+        cfg.teacher.grid.box.width = 3
         path = cfg.save(self.root / "resolved.yaml")
         self.assertEqual(egogap.load_config(path), cfg)
         with self.assertRaises(FileExistsError):
             cfg.save(path)
         with egogap.EgoGap(config=cfg, gpu=0) as teacher:
-            cfg.grid.box.width = 4
+            cfg.teacher.grid.box.width = 4
             self.assertEqual(teacher.config.grid.box.width, 3)
-            self.assertEqual(teacher.config.model.gpu, "0")
-            self.assertEqual(cfg.model.gpu, "2")
+            self.assertEqual(teacher.config.gpu, "0")
+            self.assertEqual(cfg.teacher.gpu, "2")
             self.assertEqual(teacher.config.scoring.levels, ["No", "Yes"])
 
     @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
@@ -157,7 +162,9 @@ class TestAPI(unittest.TestCase):
                 Video.snapshot(self.root, frames, fps)
 
     def three_signal(self):
-        return load_config(self.config, {"context": {"sampling": "three_signal", "num_frames": 3}})
+        return load_config(
+            self.config, {"teacher": {"context": {"sampling": "three_signal", "num_frames": 3}}}
+        )
 
     def test_missing_and_misaligned_trajectories_fail_before_snapshot(self):
         pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
@@ -200,14 +207,14 @@ class TestAPI(unittest.TestCase):
                 self.assertEqual(result.frame_indices.tolist(), [2])
                 self.assertEqual(
                     result.context_indices,
-                    egogap.sample_context(cfg.context, 5, fps=30, trajectory=traj),
+                    egogap.sample_context(cfg.teacher.context, 5, fps=30, trajectory=traj),
                 )
                 np.testing.assert_array_equal(
                     np.load(dest / "context/video.npy"), self.frames[expected]
                 )
                 self.assertIsNone(teacher.config.context.frame_indices)
                 saved = egogap.Config.from_run(dest)
-                self.assertEqual(saved.context, cfg.context)
+                self.assertEqual(saved.teacher.context, cfg.teacher.context)
                 self.assertNotIn("trajectory", saved.model_dump())
                 self.assertFalse(read_json(dest / "context/sampling.json")["do_sample_frames"])
             with self.assertRaisesRegex(ValueError, "requires trajectory"):
@@ -248,15 +255,15 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(submit.call_count, 2)
 
     def test_context_mode_configuration(self):
-        self.assertEqual(load_config().context.sampling, "uniform")
+        self.assertEqual(load_config().teacher.context.sampling, "uniform")
         cfg = self.three_signal()
         self.assertEqual(load_config(cfg.save(self.root / "motion.yaml")), cfg)
         for patch_cfg in [{"num_frames": 1}, {"frame_indices": [0, 2]}, {"sampling": "unknown"}]:
             with self.assertRaises(ValueError):
-                load_config(cfg, {"context": patch_cfg})
-        uniform = load_config(cfg, {"context": {"sampling": "uniform"}})
+                load_config(cfg, {"teacher": {"context": patch_cfg}})
+        uniform = load_config(cfg, {"teacher": {"context": {"sampling": "uniform"}}})
         self.assertEqual(
-            egogap.sample_context(uniform.context, 5, fps=30, trajectory={}), [0, 2, 4]
+            egogap.sample_context(uniform.teacher.context, 5, fps=30, trajectory={}), [0, 2, 4]
         )
 
     @unittest.skipUnless(find_spec("h5py"), "optional RoboTwin dependency")
@@ -279,11 +286,13 @@ class TestAPI(unittest.TestCase):
             return episode_inputs(context, root=self.root, index=0, fps=30)
 
         for method in ("uniform", "three_signal"):
-            cfg = load_config(self.config, {"context": {"sampling": method, "num_frames": 3}})
+            cfg = load_config(
+                self.config, {"teacher": {"context": {"sampling": method, "num_frames": 3}}}
+            )
             path = cfg.save(self.root / f"{method}.yaml")
             if method == "three_signal":
                 with self.assertRaisesRegex(ValueError, "requires RoboTwin endpose"):
-                    read(cfg.context)
+                    read(cfg.teacher.context)
                 pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
                 with h5py.File(episode, "a") as f:
                     for arm in ("left", "right"):

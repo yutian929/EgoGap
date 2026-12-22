@@ -10,7 +10,7 @@ from egogap.teacher import build_messages
 
 class TestGrid(unittest.TestCase):
     def grid(self):
-        return Grid(1280, 720, load_config().grid, 32)
+        return Grid(1280, 720, load_config().teacher.grid, 32)
 
     def test_native_coverage(self):
         grid = self.grid()
@@ -45,8 +45,8 @@ class TestGrid(unittest.TestCase):
             ([12, 99, 201], (12, 99, 201), "RGB(12, 99, 201)"),
         ]:
             with self.subTest(value=value):
-                cfg = load_config(overrides={"grid": {"box": {"color": value}}})
-                grid = Grid(512, 288, cfg.grid, 32)
+                cfg = load_config(overrides={"teacher": {"grid": {"box": {"color": value}}}})
+                grid = Grid(512, 288, cfg.teacher.grid, 32)
                 image = grid.query(Image.new("RGB", (512, 288)), 17)
                 self.assertEqual(image.getpixel((32, 32)), rgb)
                 self.assertEqual(image.getpixel((42, 42)), (0, 0, 0))
@@ -59,12 +59,12 @@ class TestGrid(unittest.TestCase):
     def test_invalid_box_color(self):
         for value in ["unknown", "#00zz00", [0, 256, 0], [0, 255]]:
             with self.subTest(value=value), self.assertRaises(ValueError):
-                load_config(overrides={"grid": {"box": {"color": value}}})
+                load_config(overrides={"teacher": {"grid": {"box": {"color": value}}}})
 
     def test_invalid_grid(self):
         for size in [(1281, 720), (1280, 721), (64, 36)]:
             with self.assertRaises(ValueError):
-                Grid(*size, load_config().grid, 32)
+                Grid(*size, load_config().teacher.grid, 32)
         with self.assertRaises(IndexError):
             self.grid().cell(-1)
 

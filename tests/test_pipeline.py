@@ -25,7 +25,7 @@ from egogap.writer import assemble, complete, frame_dir, read_json, write_json
 class FakeTeacher:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.letter_ids = {k: i for i, k in enumerate(cfg.scoring.levels)}
+        self.letter_ids = {k: i for i, k in enumerate(cfg.teacher.scoring.levels)}
 
     def prepare(self, context, messages):
         self.prompt = str(messages)
@@ -33,9 +33,9 @@ class FakeTeacher:
     def predict(self, images):
         answers = []
         for k in range(len(images)):
-            n = len(self.cfg.scoring.levels)
-            lp = dict.fromkeys(self.cfg.scoring.levels, math.log(1.0 / n)) if k else {}
-            r = score_letter_probs(lp, self.cfg.scoring)
+            n = len(self.cfg.teacher.scoring.levels)
+            lp = dict.fromkeys(self.cfg.teacher.scoring.levels, math.log(1.0 / n)) if k else {}
+            r = score_letter_probs(lp, self.cfg.teacher.scoring)
             answers.append({**r, "num_cached_tokens": 8, "prompt_tokens": 10, "retries": 0})
         return answers
 
@@ -58,9 +58,12 @@ class TestPipeline(unittest.TestCase):
         )
         self.cfg = load_config(
             overrides={
-                "model": {"path": str(self.root), "gpu": "0"},
-                "context": {"num_frames": 2},
-                "annotation": {"frames": [0, 2, 4]},
+                "teacher": {
+                    "model": str(self.root),
+                    "gpu": "0",
+                    "context": {"num_frames": 2},
+                    "annotation": {"frames": [0, 2, 4]},
+                }
             }
         )
         with patch("egogap.session.environment", return_value={}):
@@ -76,12 +79,12 @@ class TestPipeline(unittest.TestCase):
         self.assertTrue(complete(self.run, 2, self.fp, (9, 16)))
         self.assertFalse(complete(self.run, 0, self.fp, (9, 16)))
         self.assertFalse(complete(self.run, 2, "other", (9, 16)))
-        self.cfg.model.gpu = "2"
+        self.cfg.teacher.gpu = "2"
         self.assertEqual(verify_resume(self.run, self.cfg)["indices"], [0, 2, 4])
-        self.cfg.annotation.frames = [2]
+        self.cfg.teacher.annotation.frames = [2]
         with self.assertRaises(ValueError):
             verify_resume(self.run, self.cfg)
-        self.cfg.annotation.frames = [0, 2, 4]
+        self.cfg.teacher.annotation.frames = [0, 2, 4]
         directory = frame_dir(self.run, 2)
         (directory / "cells.jsonl").write_text("damaged")
         self.assertFalse(complete(self.run, 2, self.fp, (9, 16)))
@@ -93,12 +96,12 @@ class TestPipeline(unittest.TestCase):
             verify_resume(self.run, self.cfg)
 
     def test_snapshot_is_independent_of_defaults(self):
-        self.cfg.model.gpu = "1,2"
-        self.cfg.context.num_frames = 9
+        self.cfg.teacher.gpu = "1,2"
+        self.cfg.teacher.context.num_frames = 9
         saved = Config.from_run(self.run)
-        self.assertEqual(saved.context.num_frames, 2)
-        self.assertEqual(saved.model.gpu, "0")
-        self.assertEqual(saved.model.path, self.root)
+        self.assertEqual(saved.teacher.context.num_frames, 2)
+        self.assertEqual(saved.teacher.gpu, "0")
+        self.assertEqual(saved.teacher.model_path, self.root)
         self.assertEqual(verify_resume(self.run, saved), self.meta)
 
     def test_run_lock(self):
@@ -148,7 +151,7 @@ class TestPipeline(unittest.TestCase):
 
     def test_resume_shards_only_pending_frames(self):
         self.annotate([2])
-        self.cfg.model.gpu = "0,1,2,3"
+        self.cfg.teacher.gpu = "0,1,2,3"
 
         def start(run, shard, gpu, status_dir, lock):
             run_worker(run, shard, FakeTeacher, status_dir=status_dir)

@@ -97,8 +97,8 @@ def export(run, meta, cfg, stats, summary):
             "grid": grid,
             "fps": source["fps"],
             "source": Path(source["path"]).name,
-            "model": cfg.model.path.name,
-            "levels": cfg.scoring.levels,
+            "model": cfg.teacher.model_path.name,
+            "levels": cfg.teacher.scoring.levels,
             "palette": palette(vis.colormap).tolist(),
             "alpha": vis.overlay_alpha,
             "context": [

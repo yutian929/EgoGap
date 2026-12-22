@@ -84,8 +84,12 @@ class TestFixedBudget(unittest.TestCase):
             p, h = still(n)
             p[::2, 3:] *= -1.0
             for k in (2, 3, 8, 16, 51):
-                cfg = egogap.load_config({"context": {"sampling": "three_signal", "num_frames": k}})
-                picked = egogap.sample_context(cfg.context, n, fps=30, trajectory={"arm": (p, h)})
+                cfg = egogap.load_config(
+                    {"teacher": {"context": {"sampling": "three_signal", "num_frames": k}}}
+                )
+                picked = egogap.sample_context(
+                    cfg.teacher.context, n, fps=30, trajectory={"arm": (p, h)}
+                )
                 self.assertEqual(
                     picked, np.linspace(0, n - 1, min(n, k)).round().astype(int).tolist()
                 )

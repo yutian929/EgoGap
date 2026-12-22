@@ -69,7 +69,7 @@ def execute(run, cfg, source=None, instruction=None, *, pool=None, context_ids=N
                 meta = verify_resume(run, cfg)
             ids, fingerprint = meta["indices"], meta["fingerprint"]
             count = len(ids)
-            shape = (cfg.grid.rows, cfg.grid.cols)
+            shape = (cfg.teacher.grid.rows, cfg.teacher.grid.cols)
             pending = (
                 ids if source else [i for i in ids if not complete(run, i, fingerprint, shape)]
             )
@@ -82,7 +82,7 @@ def execute(run, cfg, source=None, instruction=None, *, pool=None, context_ids=N
                 *shape[::-1],
                 count,
                 len(pending),
-                cfg.model.gpu,
+                cfg.teacher.gpu,
             )
             if pending:
                 # Atomic replacements on CPFS can invalidate handles in a concurrent reader.

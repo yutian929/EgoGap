@@ -33,43 +33,6 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
-class Model(Settings):
-    path: Path
-    dtype: Literal["bfloat16", "float16", "auto"]
-    gpu: str
-    gpu_memory_utilization: (
-        MemoryFraction | dict[Literal["qwen8b", "qwen32b", "rynn9b"], MemoryFraction]
-    )
-    max_model_len: PositiveInt
-    prefix_caching: bool
-
-    @field_validator("path", mode="before")
-    @classmethod
-    def model_path(cls, value):
-        if isinstance(value, (str, Path)):
-            return MODEL_NAMES.get(str(value), value)
-        return value
-
-    @property
-    def memory_fraction(self) -> float:
-        # Resolve after all overrides, including EgoGap(model=..., config=cfg).
-        budget = self.gpu_memory_utilization
-        if isinstance(budget, float):
-            return budget
-        for key, name in MODEL_NAMES.items():
-            if self.path.name == name:
-                return budget.get(key, 0.88)
-        return 0.88
-
-    @field_validator("gpu", mode="before")
-    @classmethod
-    def gpu_ids(cls, value):
-        ids = [x.strip() for x in str(value).split(",")]
-        if any(not x.isdecimal() for x in ids) or len(set(map(int, ids))) != len(ids):
-            raise ValueError("Specify distinct GPU IDs such as 0 or 0,1")
-        return ",".join(str(int(x)) for x in ids)
-
-
 class Context(Settings):
     sampling: Literal["uniform", "three_signal", "manual"]
     num_frames: PositiveInt
@@ -80,9 +43,13 @@ class Context(Settings):
     def sampling_options(self):
         if self.sampling == "three_signal":
             if self.num_frames < 2:
-                raise ValueError("three_signal requires context.num_frames >= 2 for the endpoints")
+                raise ValueError(
+                    "three_signal requires teacher.context.num_frames >= 2 for the endpoints"
+                )
             if self.frame_indices is not None:
-                raise ValueError("Set context.frame_indices to null for three_signal sampling")
+                raise ValueError(
+                    "Set teacher.context.frame_indices to null for three_signal sampling"
+                )
         return self
 
 
@@ -198,16 +165,113 @@ class Logging(Settings):
     progress_bar: bool
 
 
-class Config(Settings):
-    model: Model
+def resolve_teacher_model(name: str) -> Path:
+    path = Path(name).expanduser()
+    if len(path.parts) == 1 and not path.exists():
+        installed = Path(sys.prefix) / "share" / "egogap" / path
+        if installed.is_dir():
+            path = installed
+    return path.resolve()
+
+
+class TeacherSettings(Settings):
+    model: str
+    dtype: Literal["bfloat16", "float16", "auto"]
+    gpu: str
+    gpu_memory_utilization: (
+        MemoryFraction | dict[Literal["qwen8b", "qwen32b", "rynn9b"], MemoryFraction]
+    )
+    max_model_len: PositiveInt
+    prefix_caching: bool
+    max_num_seqs: PositiveInt | None
+    max_num_batched_tokens: PositiveInt | None
     context: Context
     annotation: Annotation
     grid: GridSettings
     inference: Inference
     scoring: Scoring
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def model_name(cls, value):
+        if not isinstance(value, (str, Path)) or not str(value).strip():
+            raise ValueError("Set teacher.model to a model name or local directory")
+        name = str(value).strip()
+        if name in MODEL_NAMES:
+            return name
+        return str(resolve_teacher_model(name))
+
+    @property
+    def model_path(self) -> Path:
+        """Resolve the current shorthand after YAML, environment and Python overrides."""
+        if self.model in MODEL_NAMES:
+            return resolve_teacher_model(MODEL_NAMES[self.model])
+        return Path(self.model)
+
+    @property
+    def memory_fraction(self) -> float:
+        # Resolve after all overrides, including EgoGap(model=..., config=cfg).
+        budget = self.gpu_memory_utilization
+        if isinstance(budget, float):
+            return budget
+        folder = self.model_path.name
+        for key, name in MODEL_NAMES.items():
+            if folder == name:
+                return budget.get(key, 0.88)
+        return 0.88
+
+    @field_validator("gpu", mode="before")
+    @classmethod
+    def gpu_ids(cls, value):
+        ids = [x.strip() for x in str(value).split(",")]
+        if any(not x.isdecimal() for x in ids) or len(set(map(int, ids))) != len(ids):
+            raise ValueError("Specify distinct GPU IDs such as 0 or 0,1")
+        return ",".join(str(int(x)) for x in ids)
+
+
+class EVPSettings(Settings):
+    backbone: Path
+    clip_dir: Path
+
+
+class StudentTraining(Settings):
+    epochs: PositiveInt
+    batch_size: PositiveInt
+    lr: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    weight_decay: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    flip: bool
+    seed: NonNegativeInt
+
+
+class StudentSettings(Settings):
+    model: str
+    device: str = Field(pattern=r"^(auto|cpu|cuda(:[0-9]+)?|mps)$")
+    checkpoint: Path | None
+    sigma: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    evp: EVPSettings
+    train: StudentTraining
+
+    @field_validator("model")
+    @classmethod
+    def known_model(cls, name):
+        from .student.registry import MODELS
+
+        if name not in MODELS:
+            raise ValueError(f"Unknown student.model {name!r}. Choose from {sorted(MODELS)}")
+        return name
+
+
+class RunConfig(Settings):
+    """Saved Teacher runs are independent of Student settings."""
+
+    teacher: TeacherSettings
     visualization: Visualization
     output: Output
     logging: Logging
+
+
+class Config(RunConfig):
+    student: StudentSettings
 
     def save(self, path: str | Path) -> Path:
         """Export resolved settings to a new YAML file."""
@@ -216,10 +280,10 @@ class Config(Settings):
             yaml.safe_dump(self.model_dump(mode="json"), stream, sort_keys=False)
         return destination
 
-    @classmethod
-    def from_run(cls, run: Path):
+    @staticmethod
+    def from_run(run: Path) -> RunConfig:
         """Load the saved snapshot independently of the current defaults."""
-        return cls.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
+        return RunConfig.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
 
 
 def merge(base, changes):
@@ -230,13 +294,14 @@ def merge(base, changes):
             base[key] = value
 
 
-def load_config(path: str | Path | dict | Config | None = None, overrides=None) -> Config:
+def load_config(path: str | Path | dict | RunConfig | None = None, overrides=None) -> Config:
     """Build independent settings from defaults and optional YAML, dict or Config."""
-    if isinstance(path, Config):
+    if isinstance(path, RunConfig):
         path = path.model_dump()
     raw = yaml.safe_load((PACKAGE / "configs/default.yaml").read_text())
-    if os.environ.get("EGOGAP_MODEL"):
-        raw["model"]["path"] = os.environ["EGOGAP_MODEL"]
+    for section in ("teacher", "student"):
+        if model := os.environ.get(f"EGOGAP_{section.upper()}_MODEL"):
+            raw[section]["model"] = model
     if path is not None:
         try:
             user = (
@@ -251,11 +316,10 @@ def load_config(path: str | Path | dict | Config | None = None, overrides=None) 
         merge(raw, user)
     merge(raw, overrides or {})
     cfg = Config.model_validate(raw)
-    model = cfg.model.path.expanduser()
-    if len(model.parts) == 1 and not model.exists():
-        installed = Path(sys.prefix) / "share" / "egogap" / model
-        if installed.is_dir():
-            model = installed
-    cfg.model.path = model.resolve()
     cfg.output.root = cfg.output.root.expanduser().resolve()
+    student = cfg.student
+    if student.checkpoint is not None:
+        student.checkpoint = student.checkpoint.expanduser().resolve()
+    student.evp.backbone = student.evp.backbone.expanduser().resolve()
+    student.evp.clip_dir = student.evp.clip_dir.expanduser().resolve()
     return cfg

@@ -23,7 +23,7 @@ class Grid:
         for size, n, axis in [(self.width, g.cols, "cols"), (self.height, g.rows, "rows")]:
             if size % n or size // n < g.min_cell_px:
                 raise ValueError(
-                    f"Invalid grid.{axis}={n} for {size}px. "
+                    f"Invalid teacher.grid.{axis}={n} for {size}px. "
                     f"Allowed: {divisors(size, g.min_cell_px)}"
                 )
         if 2 * g.box.width >= min(self.cell_size):

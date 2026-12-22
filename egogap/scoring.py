@@ -38,7 +38,7 @@ def extract(output, letter_ids, config):
     for ch, token in letter_ids.items():
         lp = float(first[token].logprob) if token in first else None
         lps[ch] = lp if lp is not None and math.isfinite(lp) else None
-    result = score_letter_probs(lps, config.scoring)
+    result = score_letter_probs(lps, config.teacher.scoring)
     if config.output.save_raw_logprobs:
         result["raw_logprobs"] = lps
     result.update(

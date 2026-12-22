@@ -110,7 +110,7 @@ class Video:
 
     def targets(self, cfg):
         if cfg.frames is not None:
-            return checked_indices(cfg.frames, self.count, "annotation.frames")
+            return checked_indices(cfg.frames, self.count, "teacher.annotation.frames")
         stop = self.count if cfg.end_frame is None else cfg.end_frame
         if stop > self.count or cfg.start_frame >= stop:
             raise ValueError(f"Invalid annotation range for {self.count} frames")

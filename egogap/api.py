@@ -17,23 +17,19 @@ class EgoGap:
     """Annotate sequential demonstrations. Use as a context manager to release GPU workers."""
 
     def __init__(self, model=None, *, gpu=None, grid=None, config=None):
-        overrides = {}
-        if model is not None:
-            overrides["path"] = model
-        if gpu is not None:
-            overrides["gpu"] = gpu
-        self._cfg = load_config(config, {"model": overrides})
+        options = {"model": model, "gpu": gpu}
         if grid is not None:
             cols, rows = grid
-            self._cfg.grid.cols = cols
-            self._cfg.grid.rows = rows
+            options["grid"] = {"cols": cols, "rows": rows}
+        overrides = {k: v for k, v in options.items() if v is not None}
+        self._cfg = load_config(config, {"teacher": overrides})
         self._pool = WorkerPool()
         finalize(self, self._pool.close)
 
     @property
     def config(self):
-        """A copy of the effective configuration before per-call overrides."""
-        return self._cfg.model_copy(deep=True)
+        """Teacher settings before per-call overrides."""
+        return self._cfg.teacher.model_copy(deep=True)
 
     def __enter__(self):
         return self
@@ -61,17 +57,18 @@ class EgoGap:
         independently of full-video context. Give output to persist resumable progress.
         Otherwise the Result owns a temporary run until saved or garbage collected.
 
-        For context.sampling="three_signal", pass trajectory as a mapping of
+        For teacher.context.sampling="three_signal", pass trajectory as a mapping of
         arm names to (pose, hand) pairs aligned to every frame. The other
         samplers ignore trajectory. Only the selected images go to the VLM.
         """
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("Provide a nonempty instruction")
-        cfg = self.config
+        cfg = self._cfg.model_copy(deep=True)
+        teacher = cfg.teacher
         # Freeze the effective fraction in the run snapshot for reproducible resume.
-        cfg.model.gpu_memory_utilization = cfg.model.memory_fraction
+        teacher.gpu_memory_utilization = teacher.memory_fraction
         if target_frames is not None:
-            cfg.annotation.frames = list(target_frames)
+            teacher.annotation.frames = list(target_frames)
         is_video = isinstance(frames, (str, os.PathLike))
         if is_video:
             if fps is not None:
@@ -83,17 +80,18 @@ class EgoGap:
         # a run, copying the RGB array or loading workers. Never cache arm data
         # on the teacher, which may be reused for other episodes.
         context_ids = None
-        if cfg.context.sampling == "three_signal":
+        if teacher.context.sampling == "three_signal":
             if is_video:
                 frames = Video.inspect(frames)
                 count, fps = frames.count, frames.fps
             else:
                 count = len(frames)
-            context_ids = sample_context(cfg.context, count, fps=fps, trajectory=trajectory)
-        if not (cfg.model.path / "config.json").is_file():
+            context_ids = sample_context(teacher.context, count, fps=fps, trajectory=trajectory)
+        if not (teacher.model_path / "config.json").is_file():
             raise ValueError(
-                f"Model not found at {cfg.model.path}. Set EGOGAP_MODEL, model.path or model="
-                " to qwen8b, qwen32b, rynn9b or a local model directory."
+                f"Model not found at {teacher.model_path}. Set teacher.model, "
+                "EGOGAP_TEACHER_MODEL or model= to qwen8b, qwen32b, rynn9b "
+                "or a local model directory."
             )
         temporary = None
         if output is None:
@@ -118,6 +116,6 @@ def resume(directory, *, gpu=None):
     run = Path(directory).expanduser().resolve(strict=True)
     cfg = Config.from_run(run)
     if gpu is not None:
-        cfg.model.gpu = gpu
+        cfg.teacher.gpu = gpu
     execute(run, cfg)
     return Result(run)

@@ -1,56 +1,27 @@
-"""Compatibility entry point for the earlier HDF5 preview script.
+"""Generate a teacher.context override from an HDF5 demonstration."""
 
-New code should use context.sampling="three_signal" and annotate(trajectory=...).
-"""
-
+import argparse
 import json
 
-from egogap.sampling import (
-    ModalCost,
-    MotionSettings,
-    importance,
-    motion_signals,
-    pelt,
-    select_frames,
-    select_weighted,
-)
+import h5py
 
-if __package__:
-    from .robotwin import read_arms
-else:
-    from robotwin import read_arms
+from egogap.sampling import MotionSettings, select_frames
 
-__all__ = [
-    "ModalCost",
-    "MotionSettings",
-    "context_override",
-    "importance",
-    "motion_signals",
-    "pelt",
-    "read_arms",
-    "select_frames",
-    "select_weighted",
-]
+from .robotwin import read_arms
 
 
-def context_override(arms, n, *, settings=None):
-    """Pass this dictionary as overrides to egogap.load_config."""
-    ids = select_frames(arms, n, settings=settings or MotionSettings())
-    return {"context": {"sampling": "manual", "num_frames": len(ids), "frame_indices": ids}}
-
-
-if __name__ == "__main__":
-    import argparse
-
-    import h5py
-
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("episode", help="RoboTwin HDF5 episode")
-    parser.add_argument("-n", "--num-frames", "--budget", type=int, required=True)
+    parser.add_argument("-n", "--num-frames", type=int, required=True)
     parser.add_argument("--fps", type=float, default=30.0)
     args = parser.parse_args()
     with h5py.File(args.episode, "r") as file:
         inputs = read_arms(file)
-    print(
-        json.dumps(context_override(inputs, args.num_frames, settings=MotionSettings(fps=args.fps)))
-    )
+    ids = select_frames(inputs, args.num_frames, settings=MotionSettings(fps=args.fps))
+    context = {"sampling": "manual", "num_frames": len(ids), "frame_indices": ids}
+    print(json.dumps({"teacher": {"context": context}}))
+
+
+if __name__ == "__main__":
+    main()

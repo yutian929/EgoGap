@@ -14,19 +14,25 @@ class TestScoring(unittest.TestCase):
         self.probs = {"No": math.log(0.5), "Yes": math.log(0.5)}
 
     def test_binary_softmax_and_entropy(self):
-        self.assertEqual(self.cfg.scoring.levels, ["No", "Yes"])
-        self.assertEqual(self.cfg.scoring.weights, [0.0, 1.0])
-        v = score_letter_probs(self.probs, self.cfg.scoring)
+        self.assertEqual(self.cfg.teacher.scoring.levels, ["No", "Yes"])
+        self.assertEqual(self.cfg.teacher.scoring.weights, [0.0, 1.0])
+        v = score_letter_probs(self.probs, self.cfg.teacher.scoring)
         self.assertTrue(v["valid"])
         self.assertAlmostEqual(v["score"], 0.5)
         self.assertAlmostEqual(v["entropy"], math.log(2))
         skewed = {"No": math.log(0.04), "Yes": math.log(0.96)}
-        self.assertAlmostEqual(score_letter_probs(skewed, self.cfg.scoring)["score"], 0.96)
+        self.assertAlmostEqual(score_letter_probs(skewed, self.cfg.teacher.scoring)["score"], 0.96)
 
-    def test_legacy_five_level_compatibility(self):
-        cfg5 = load_config(overrides={"scoring": {"levels": list("ABCDE"), "weights": [0, 0.25, 0.5, 0.75, 1]}})
+    def test_custom_five_levels(self):
+        cfg5 = load_config(
+            overrides={
+                "teacher": {
+                    "scoring": {"levels": list("ABCDE"), "weights": [0, 0.25, 0.5, 0.75, 1]}
+                }
+            }
+        )
         p5 = dict.fromkeys("ABCDE", math.log(0.2))
-        v = score_letter_probs(p5, cfg5.scoring)
+        v = score_letter_probs(p5, cfg5.teacher.scoring)
         self.assertTrue(v["valid"])
         self.assertAlmostEqual(v["score"], 0.5)
         self.assertAlmostEqual(v["entropy"], math.log(5))
@@ -34,7 +40,7 @@ class TestScoring(unittest.TestCase):
     def test_invalid_does_not_create_neutral_target(self):
         cases = [{}, {"No": -1}, {"No": -3, "Yes": -3}, {"No": math.log(0.5), "Yes": float("-inf")}]
         for case in cases:
-            v = score_letter_probs(case, self.cfg.scoring)
+            v = score_letter_probs(case, self.cfg.teacher.scoring)
             self.assertIsNone(v["score"])
             self.assertFalse(v["valid"])
 
@@ -42,7 +48,12 @@ class TestScoring(unittest.TestCase):
         ids = {"No": 2753, "Yes": 9454}
         seq = SimpleNamespace(
             text="Yes",
-            logprobs=[{2753: SimpleNamespace(logprob=math.log(0.5)), 9454: SimpleNamespace(logprob=math.log(0.5))}],
+            logprobs=[
+                {
+                    2753: SimpleNamespace(logprob=math.log(0.5)),
+                    9454: SimpleNamespace(logprob=math.log(0.5)),
+                }
+            ],
         )
         o = SimpleNamespace(outputs=[seq], prompt_token_ids=[1, 2, 3], num_cached_tokens=2)
         record = extract(o, ids, self.cfg)

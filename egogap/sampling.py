@@ -289,7 +289,7 @@ def sample_context(
     ):
         raise ValueError("Expected a positive video frame count")
     if context.sampling == "manual":
-        return checked_indices(context.frame_indices, frame_count, "context.frame_indices")
+        return checked_indices(context.frame_indices, frame_count, "teacher.context.frame_indices")
     if context.sampling == "uniform":
         return (
             np.linspace(0, frame_count - 1, min(context.num_frames, frame_count))
@@ -301,7 +301,7 @@ def sample_context(
         raise ValueError(f"Unknown context sampling method: {context.sampling}")
     if trajectory is None:
         raise ValueError(
-            "context.sampling='three_signal' requires trajectory={arm: (pose, hand)}. "
+            "teacher.context.sampling='three_signal' requires trajectory={arm: (pose, hand)}. "
             "Use 'uniform' for video-only input."
         )
     if fps is None or isinstance(fps, bool) or not np.isfinite(fps) or fps <= 0:

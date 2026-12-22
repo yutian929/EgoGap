@@ -38,9 +38,16 @@ def locked(run):
         yield lock.fileno()
 
 
+def teacher_snapshot(cfg):
+    """Only persist annotation settings. Pin the resolved path for workers and resume."""
+    params = cfg.model_dump(mode="json", exclude={"student"})
+    params["teacher"]["model"] = str(cfg.teacher.model_path)
+    return params
+
+
 def signature(cfg, meta, messages):
-    params = cfg.model_dump(mode="json")
-    params["model"].pop("gpu")
+    params = teacher_snapshot(cfg)
+    params["teacher"].pop("gpu")
     params.pop("logging")
     data = [
         params,
@@ -93,16 +100,16 @@ def environment():
 
 
 def initialize(run, cfg, source, instruction, *, context_ids=None):
-    info = model_info(cfg.model.path)
-    info["config_sha256"] = sha256(cfg.model.path / "config.json")
-    info["processor_sha256"] = sha256(processor_path(cfg.model.path))
+    info = model_info(cfg.teacher.model_path)
+    info["config_sha256"] = sha256(cfg.teacher.model_path / "config.json")
+    info["processor_sha256"] = sha256(processor_path(cfg.teacher.model_path))
     if cfg.visualization.enabled:
         palette(cfg.visualization.colormap)
     video = source if isinstance(source, Video) else Video.inspect(source)
     log.info("Inspecting %s", video.path)
-    ids = video.targets(cfg.annotation)
-    grid = Grid(video.width, video.height, cfg.grid, info["factor"])
-    context, sampling = video.context(cfg.context, indices=context_ids)
+    ids = video.targets(cfg.teacher.annotation)
+    grid = Grid(video.width, video.height, cfg.teacher.grid, info["factor"])
+    context, sampling = video.context(cfg.teacher.context, indices=context_ids)
     messages = build_messages(instruction, grid)
     directory = run / "context"
     directory.mkdir()
@@ -125,7 +132,8 @@ def initialize(run, cfg, source, instruction, *, context_ids=None):
         "context_sha256": sha256(directory / "video.npy"),
     }
     meta["fingerprint"] = signature(cfg, meta, messages)
-    atomic_text(run / "config.yaml", yaml.safe_dump(cfg.model_dump(mode="json"), sort_keys=False))
+    teacher = teacher_snapshot(cfg)
+    atomic_text(run / "config.yaml", yaml.safe_dump(teacher, sort_keys=False))
     write_json(run / "grid_config.json", grid.describe())
     write_json(run / "messages.json", messages)
     write_json(run / "metadata.json", meta)
@@ -140,8 +148,8 @@ def verify_resume(run, cfg):
         or sha256(run / meta["video"]["path"]) != meta["video"]["sha256"]
         or sha256(run / "context" / "video.npy") != meta["context_sha256"]
         or read_json(run / "context" / "sampling.json") != meta["sampling"]
-        or sha256(cfg.model.path / "config.json") != meta["model"]["config_sha256"]
-        or sha256(processor_path(cfg.model.path)) != meta["model"]["processor_sha256"]
+        or sha256(cfg.teacher.model_path / "config.json") != meta["model"]["config_sha256"]
+        or sha256(processor_path(cfg.teacher.model_path)) != meta["model"]["processor_sha256"]
     ):
         raise ValueError(
             "Run inputs/configuration changed. Restore the originals or start a new run."

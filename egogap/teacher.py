@@ -53,22 +53,25 @@ class HindsightTeacher:
         from vllm import LLM, SamplingParams
 
         self.cfg = cfg
-        m, inf = cfg.model, cfg.inference
-        self.processor = AutoProcessor.from_pretrained(str(m.path), local_files_only=True)
+        m, inf = cfg.teacher, cfg.teacher.inference
+        self.processor = AutoProcessor.from_pretrained(str(m.model_path), local_files_only=True)
         ids = [
-            self.processor.tokenizer.encode(ch, add_special_tokens=False)
-            for ch in cfg.scoring.levels
+            self.processor.tokenizer.encode(ch, add_special_tokens=False) for ch in m.scoring.levels
         ]
-        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(cfg.scoring.levels):
+        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(m.scoring.levels):
             raise ValueError("Each scoring level must map to a distinct single token")
-        self.letter_ids = dict(zip(cfg.scoring.levels, (t[0] for t in ids), strict=True))
+        self.letter_ids = dict(zip(m.scoring.levels, (t[0] for t in ids), strict=True))
         # Limit the internal prefill batch on a single 80 GB GPU. This does not
         # change the number of cells sent to predict() or their order.
         engine_options = {}
-        if m.path.name in (MODEL_NAMES["qwen32b"], MODEL_NAMES["rynn9b"]):
+        if m.model_path.name in (MODEL_NAMES["qwen32b"], MODEL_NAMES["rynn9b"]):
             engine_options.update(enforce_eager=True, max_num_batched_tokens=4096, max_num_seqs=16)
+        for key in ("max_num_seqs", "max_num_batched_tokens"):
+            value = getattr(m, key)
+            if value is not None:
+                engine_options[key] = value
         self.engine = LLM(
-            model=str(m.path),
+            model=str(m.model_path),
             dtype=m.dtype,
             gpu_memory_utilization=m.memory_fraction,
             max_model_len=m.max_model_len,
@@ -112,13 +115,13 @@ class HindsightTeacher:
         return [extract(out, self.letter_ids, self.cfg) for out in outputs]
 
     def predict(self, images):
-        size = self.cfg.inference.batch_size
+        size = self.cfg.teacher.inference.batch_size
         results = []
         for start in range(0, len(images), size):
             batch = images[start : start + size]
             answers = self._generate(batch, self.sampling)
             histories = [[] for _ in answers]
-            for _ in range(self.cfg.scoring.max_retries):
+            for _ in range(self.cfg.teacher.scoring.max_retries):
                 bad = [i for i, a in enumerate(answers) if not a["valid"]]
                 if not bad:
                     break
