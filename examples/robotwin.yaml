@@ -1,19 +1,38 @@
-# 320 × 240 头部相机。这里只覆盖与默认配置不同的参数。
-# 模型路径可以通过 EGOGAP_MODEL 指定。显存比例按 80 GB A800 调试。
+# RoboTwin 头部相机示例，输入为 320 × 240。未列出的参数沿用 egogap/configs/default.yaml。
+# 在仓库根目录运行 python -m examples.robotwin_sampling --episode 0 可预览帧号，无需加载模型。
+# 临时对比均匀采样可在命令末尾加 --sampling uniform -n 8。指定 --output 后才会执行标注。
+
+# 模型路径可通过 EGOGAP_MODEL 指定。下面的显存预算按 80 GB A800 调试。
 model:
-  gpu_memory_utilization: 0.36
-  max_model_len: 8192
+  gpu_memory_utilization: 0.36  # 每张卡分给 vLLM 的显存比例，需容纳模型、推理和缓存
+  max_model_len: 8192           # 单条请求的 token 上限，增大上下文帧数时需留意
+
+# 只需调整以下两项即可切换采样方法和总帧数。
+context:
+  # three_signal 由 episode_inputs() 从当前示范的 HDF5 自动读取左右臂轨迹。
+  # endpose/{left,right}_endpose 提供末端位置和姿态，endpose/{left,right}_gripper 提供夹爪开度。
+  # 融合平移、旋转、夹爪开度变化和检测到的动作变化点。整段静止时均匀取帧。
+  # 轨迹需与全部 RGB 帧逐帧对齐。缺少轨迹时会报错，只有视频的示范可改用 uniform。
+  # uniform 全段等间距采样，跳过轨迹读取。
+  sampling: three_signal
+  num_frames: 8  # 三信号固定首尾，另外选 N−2 帧（这里是 6 帧）。N ≥ 2，视频不足 N 帧时全部保留
+
+# 320 ÷ 16 和 240 ÷ 12 均为 20，每格覆盖原图的 20 × 20 像素。
 grid:
   cols: 16
   rows: 12
   box:
-    width: 2
+    width: 2  # 查询框线宽，单位为原图像素
+
 inference:
-  batch_size: 192
-# 以下为常用可选项，可取消注释修改。
-# context:
-#   num_frames: 16
+  batch_size: 192  # 每帧 16 × 12 个网格查询，一批处理完。显存紧张时可调小
+
+# 可选项，取消对应区块的注释即可启用。
+# annotation 只控制标注哪些帧，不改变上方选出的上下文。stride 和 frames 按需选一项。
+# 如果调用 annotate() 时传了 target_frames，优先使用传入的帧号。
 # annotation:
-#   stride: 5
+#   stride: 5        # 从第 0 帧起标注第 0、5、10… 帧
+#   frames: [0, 61, 153]  # 仅适用于至少 154 帧的示范。指定后忽略 stride
+#
 # visualization:
-#   enabled: false
+#   enabled: false   # 批量生成标签时可关闭自动渲染，减少磁盘占用

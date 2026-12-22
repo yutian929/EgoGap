@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -154,6 +155,148 @@ class TestAPI(unittest.TestCase):
         ):
             with self.subTest(fps=fps), self.assertRaises(ValueError):
                 Video.snapshot(self.root, frames, fps)
+
+    def three_signal(self):
+        return load_config(self.config, {"context": {"sampling": "three_signal", "num_frames": 3}})
+
+    def test_missing_and_misaligned_trajectories_fail_before_snapshot(self):
+        pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
+        output = self.root / "invalid"
+        with (
+            EgoGap(config=self.three_signal()) as teacher,
+            patch("egogap.parallel.WorkerPool.submit") as submit,
+        ):
+            for trajectory, error in [
+                (None, "requires trajectory"),
+                ({}, "map arm names"),
+                ({"a": (pose[:4], np.ones(4))}, "4 samples for 5 video frames"),
+                ({"a": (pose, np.ones(4))}, "one scalar or vector"),
+                ({"a": (pose, [0, 0, 0, np.nan, 0])}, "non-finite"),
+                ({"a": (pose, np.full(5, 15.0))}, "calibrated ranges"),
+                ({"a": (pose * 0, np.zeros(5))}, "Zero quaternion"),
+            ]:
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                    teacher.annotate(
+                        self.frames, "Test", fps=30, trajectory=trajectory, output=output
+                    )
+                self.assertFalse(output.exists())
+            submit.assert_not_called()
+
+    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    def test_three_signal_episode_isolation_and_resume(self, submit):
+        cfg = self.three_signal()
+        pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
+        run = self.root / "one"
+        with EgoGap(config=cfg) as teacher:
+            for at in (1, 3):
+                hand = (np.arange(5) >= at).astype(float)
+                traj = {"arm": (pose, np.column_stack((hand, 1 - hand)))}
+                dest = run if at == 1 else self.root / "two"
+                result = teacher.annotate(
+                    self.frames, "Reach", fps=30, trajectory=traj, target_frames=[2], output=dest
+                )
+                expected = [0, at, 4]
+                self.assertEqual(result.context_indices, expected)
+                self.assertEqual(result.frame_indices.tolist(), [2])
+                self.assertEqual(
+                    result.context_indices,
+                    egogap.sample_context(cfg.context, 5, fps=30, trajectory=traj),
+                )
+                np.testing.assert_array_equal(
+                    np.load(dest / "context/video.npy"), self.frames[expected]
+                )
+                self.assertIsNone(teacher.config.context.frame_indices)
+                saved = egogap.Config.from_run(dest)
+                self.assertEqual(saved.context, cfg.context)
+                self.assertNotIn("trajectory", saved.model_dump())
+                self.assertFalse(read_json(dest / "context/sampling.json")["do_sample_frames"])
+            with self.assertRaisesRegex(ValueError, "requires trajectory"):
+                teacher.annotate(self.frames, "Missing", fps=30)
+        (run / "frames/000002/relevance.npy").write_bytes(b"broken")
+        with patch("egogap.sampling.select_frames", side_effect=AssertionError("resampled")):
+            self.assertEqual(resume(run).context_indices, [0, 1, 4])
+        self.assertEqual(submit.call_count, 3)
+        write_json(run / "context/sampling.json", {"frames_indices": [0, 3, 4]})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            resume(run)
+
+    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    def test_three_signal_mp4_and_pil(self, submit):
+        pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
+        trajectory = {"arm": (pose, np.array([1.0, 0.0, 0.0, 0.0, 0.0]))}
+        images = list(map(Image.fromarray, self.frames))
+        path = self.root / "video.mp4"
+        with mp4(path, (128, 96), 20) as encode:
+            for im in images:
+                encode(im)
+        with EgoGap(config=self.three_signal()) as teacher:
+            with patch.object(Video, "inspect", wraps=Video.inspect) as inspect:
+                video = teacher.annotate(
+                    path, "Move", trajectory=trajectory, target_frames=[3], output=self.root / "mp4"
+                )
+                inspect.assert_called_once()
+            pil = teacher.annotate(
+                images,
+                "Move",
+                fps=20,
+                trajectory=trajectory,
+                target_frames=[3],
+                output=self.root / "pil",
+            )
+        self.assertEqual(video.context_indices, [0, 1, 4])
+        self.assertEqual(pil.context_indices, video.context_indices)
+        self.assertEqual(submit.call_count, 2)
+
+    def test_context_mode_configuration(self):
+        self.assertEqual(load_config().context.sampling, "uniform")
+        cfg = self.three_signal()
+        self.assertEqual(load_config(cfg.save(self.root / "motion.yaml")), cfg)
+        for patch_cfg in [{"num_frames": 1}, {"frame_indices": [0, 2]}, {"sampling": "unknown"}]:
+            with self.assertRaises(ValueError):
+                load_config(cfg, {"context": patch_cfg})
+        uniform = load_config(cfg, {"context": {"sampling": "uniform"}})
+        self.assertEqual(
+            egogap.sample_context(uniform.context, 5, fps=30, trajectory={}), [0, 2, 4]
+        )
+
+    @unittest.skipUnless(find_spec("h5py"), "optional RoboTwin dependency")
+    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    def test_robotwin_switch_sampling_in_yaml(self, submit):
+        import h5py
+
+        from examples.robotwin import episode_inputs
+        from examples.robotwin_sampling import prepare_context
+
+        episode = self.root / "data/episode0.hdf5"
+        episode.parent.mkdir()
+        (self.root / "instructions").mkdir()
+        write_json(self.root / "instructions/episode0.json", {"seen": ["Lift"]})
+        with h5py.File(episode, "w") as f:
+            f["observation/head_camera/rgb"] = self.frames
+        self.enterContext(patch("examples.robotwin_sampling.episode_fps", return_value=30))
+
+        def read(context):
+            return episode_inputs(context, root=self.root, index=0, fps=30)
+
+        for method in ("uniform", "three_signal"):
+            cfg = load_config(self.config, {"context": {"sampling": method, "num_frames": 3}})
+            path = cfg.save(self.root / f"{method}.yaml")
+            if method == "three_signal":
+                with self.assertRaisesRegex(ValueError, "requires RoboTwin endpose"):
+                    read(cfg.context)
+                pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
+                with h5py.File(episode, "a") as f:
+                    for arm in ("left", "right"):
+                        f[f"endpose/{arm}_endpose"] = pose
+                        f[f"endpose/{arm}_gripper"] = [0, 1, 1, 1, 1]
+            _, ids, _ = prepare_context(self.root, 0, config=path)
+            self.assertEqual(ids, [0, 2, 4] if method == "uniform" else [0, 1, 4])
+            with EgoGap(config=path) as teacher:
+                inputs = read(teacher.config.context)
+                self.assertEqual("trajectory" in inputs, method == "three_signal")
+                result = teacher.annotate(**inputs, target_frames=[3], output=self.root / method)
+                self.assertEqual(result.context_indices, ids)
+        self.assertEqual(submit.call_count, 2)
 
     def test_process_reuses_model_with_fresh_context(self):
         # Keep real sockets, run locks, progress publication and shutdown. Only stub the model.

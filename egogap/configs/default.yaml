@@ -1,62 +1,74 @@
-# Paths are relative to the caller. Set EGOGAP_MODEL to point to local model weights.
+# 通用默认配置。自定义 YAML 只需写要覆盖的字段，相对路径从运行命令的目录解析。
+# context 决定 Teacher 看哪些帧来理解整段示范，annotation 决定给哪些帧逐格打分。
 model:
-  path: Qwen3-VL-8B-Instruct
-  dtype: bfloat16
-  gpu: "0"                 # Comma-separated local GPU IDs
-  gpu_memory_utilization: 0.88
-  max_model_len: 16384
-  prefix_caching: true
+  path: Qwen3-VL-8B-Instruct  # 本地模型目录，也可用环境变量 EGOGAP_MODEL 指定
+  dtype: bfloat16             # 模型推理精度
+  gpu: "0"                    # 多卡写成 "0,1"，每张卡加载一份模型，按标注帧分工
+  gpu_memory_utilization: 0.88  # vLLM 在每张卡上的显存预算比例，包含模型和缓存
+  max_model_len: 16384        # 单条请求的 token 上限，增加上下文帧数或分辨率时注意检查
+  prefix_caching: true        # 同一示范的多次网格查询可复用相同的提示前缀
 
+# 每条示范只选一次上下文。实际帧号可查看 result.context_indices 或 context/sampling.json。
+# 续跑直接复用已保存的上下文图像和帧号，无需重新传入轨迹。
 context:
-  sampling: uniform       # uniform or manual
-  num_frames: 16
-  max_long_side: 448
-  frame_indices: null     # Required for manual sampling
+  # uniform 在整段视频上等间距取帧，无需轨迹。
+  # three_signal 固定首尾帧，融合末端平移、旋转和手部构型变化，结合变化点选出中间 N−2 帧。
+  # 每次调用 annotate() 时传 trajectory={"left": (pose, hand), "right": (pose, hand)}，单臂只传一组。
+  # pose 为 [T, 7]，前 3 列是位置（米），后 4 列是四元数。hand 为夹爪开度 [T] 或灵巧手关节 [T, D]。
+  # 手部各通道按物理范围归一化到 [0, 1]。轨迹需与全部 T 帧 RGB 逐帧对齐，缺失或长度不符会报错。
+  sampling: uniform
+  num_frames: 16          # 上下文总帧数 N，包含首尾。three_signal 要求 N ≥ 2，视频不足 N 帧时全部保留
+  max_long_side: 448      # 每张上下文图的长边上限（像素），等比例缩小，不放大
+  frame_indices: null     # 仅手动指定帧号时改用 sampling: manual 并填升序列表，如 [0, 25, 60]
 
+# 帧号从 0 开始。默认逐帧标注，调整这里的范围或步长不改变整段示范的上下文。
 annotation:
-  stride: 1
-  frames: null            # Explicit 0-based IDs override the range
-  start_frame: 0
-  end_frame: null         # Exclusive
+  stride: 1               # 从 start_frame 开始，每次将帧号增加 stride。默认逐帧标注
+  frames: null            # 显式帧号如 [0, 30, 60] 优先于范围和步长，调用时传 target_frames 可覆盖此项
+  start_frame: 0          # 包含起始帧
+  end_frame: null         # 不包含结束帧，null 表示一直到视频末尾
 
+# 每个标注帧产生 rows × cols 个查询。原图宽、高需分别能被列数、行数整除。
 grid:
   cols: 16
   rows: 9
-  min_cell_px: 16
-  max_long_side: 640
+  min_cell_px: 16         # 原图中每格的宽和高至少为该像素数
+  max_long_side: 640      # 带框查询图的长边缩放目标，随后按模型要求对齐尺寸
   box:
-    color: green             # Name, RGB triplet, or quoted "#RRGGBB"
-    width: 4
+    color: green          # 支持颜色名、RGB 列表或带引号的 "#RRGGBB"，颜色会同步到提示词
+    width: 4              # 原图上的框线宽度（像素），应小于单格短边的一半
 
 inference:
-  batch_size: 144
-  temperature: 0.0
-  max_tokens: 1
-  logprobs: 20
-  warmup: true
+  batch_size: 144         # 每批网格查询数。当前 16 × 9 网格每帧有 144 个查询
+  temperature: 0.0        # 固定为 0，使用贪心解码
+  max_tokens: 1           # 固定生成 1 个 token，读取候选答案的概率
+  logprobs: 20            # 首次请求返回的候选 token 数量，可设为 5 到 20
+  warmup: true            # 每张卡在本条示范首次评分前，用一张查询图预热
 
+# 先在候选答案内归一化概率，再按对应权重求和。默认分数为 P(Yes) / (P(No) + P(Yes))。
 scoring:
-  levels: ["No", "Yes"]
-  weights: [0.0, 1.0]
-  min_probability_mass: 0.95
-  max_retries: 1
+  levels: ["No", "Yes"]   # 与提示词一致，每个答案需对应一个独立的 token
+  weights: [0.0, 1.0]     # 顺序与 levels 一致，值在 [0, 1] 内且单调不减
+  min_probability_mass: 0.95  # 归一化前候选概率之和的下限，用于判断评分是否有效
+  max_retries: 1          # 缺少候选概率或校验失败时最多重试的次数，仍无效的格子记为 NaN
 
+# 指定 annotate(output=...) 时按以下设置自动导出。省略 output 时可稍后调用 result.visualize()。
 visualization:
-  enabled: true
-  colormap: inferno
-  overlay_alpha: 0.55
-  save_frame_preview: true
-  save_query_examples: true
-  save_all_queries: false
-  export_video: true
-  export_html: true
+  enabled: true           # 关闭可跳过自动渲染，仍会生成数值标签
+  colormap: inferno       # 热力图配色
+  overlay_alpha: 0.55     # 热力图叠加权重，0 只显示原图，1 只显示热力图
+  save_frame_preview: true   # 为每个标注帧保存预览图
+  save_query_examples: true  # 每帧保存少量带框查询图，方便检查网格位置
+  save_all_queries: false    # 开启后保存每一格的查询图，长视频会占用较多磁盘
+  export_video: true      # 导出叠加视频和并排对照视频
+  export_html: true       # 导出可逐帧查看分数的 visualization/report.html
 
 output:
-  root: outputs
-  save_rgb: true
-  save_probabilities: true
-  save_raw_logprobs: true
+  root: outputs           # 预留的输出根目录。持久保存和断点续跑请在 annotate(output=...) 指定新目录
+  save_rgb: true          # 每个标注帧另存一张原图 JPEG
+  save_probabilities: true  # 保存各格按 levels 排列的归一化概率
+  save_raw_logprobs: true   # 在 cells.jsonl 中保留各候选答案的原始对数概率
 
 logging:
-  level: INFO
-  progress_bar: true
+  level: INFO             # 可选 DEBUG、INFO、WARNING、ERROR
+  progress_bar: true      # 在交互式终端显示标注进度

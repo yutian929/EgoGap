@@ -10,6 +10,8 @@ import av
 import numpy as np
 from PIL import Image
 
+from .sampling import checked_indices, sample_context
+
 
 def sha256(path):
     with Path(path).open("rb") as f:
@@ -114,15 +116,8 @@ class Video:
             raise ValueError(f"Invalid annotation range for {self.count} frames")
         return list(range(cfg.start_frame, stop, cfg.stride))
 
-    def context_indices(self, cfg):
-        if cfg.sampling == "manual":
-            return checked_indices(cfg.frame_indices, self.count, "context.frame_indices")
-        return (
-            np.linspace(0, self.count - 1, min(cfg.num_frames, self.count))
-            .round()
-            .astype(int)
-            .tolist()
-        )
+    def context_indices(self, cfg, *, trajectory=None):
+        return sample_context(cfg, self.count, fps=self.fps, trajectory=trajectory)
 
     def frames(self, indices):
         if not indices:
@@ -143,8 +138,12 @@ class Video:
                         return
         raise OSError(f"Failed to decode expected frame {want}")
 
-    def context(self, cfg):
-        ids = self.context_indices(cfg)
+    def context(self, cfg, *, indices=None):
+        ids = (
+            self.context_indices(cfg)
+            if indices is None
+            else checked_indices(indices, self.count, "resolved context indices")
+        )
         scale = min(1.0, cfg.max_long_side / max(self.width, self.height))
         size = tuple(max(1, round(x * scale)) for x in (self.width, self.height))
         images = [im.resize(size, Image.Resampling.BICUBIC) for _, im in self.frames(ids)]
@@ -157,14 +156,3 @@ class Video:
             "do_sample_frames": False,
         }
         return data, info
-
-
-def checked_indices(indices, count, name):
-    if (
-        not indices
-        or list(indices) != sorted(set(indices))
-        or indices[0] < 0
-        or indices[-1] >= count
-    ):
-        raise ValueError(f"{name} must be nonempty, unique, ascending, within [0, {count - 1}]")
-    return list(indices)

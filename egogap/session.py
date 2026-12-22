@@ -92,7 +92,7 @@ def environment():
     }
 
 
-def initialize(run, cfg, source, instruction):
+def initialize(run, cfg, source, instruction, *, context_ids=None):
     info = model_info(cfg.model.path)
     info["config_sha256"] = sha256(cfg.model.path / "config.json")
     info["processor_sha256"] = sha256(cfg.model.path / "preprocessor_config.json")
@@ -102,7 +102,7 @@ def initialize(run, cfg, source, instruction):
     log.info("Inspecting %s", video.path)
     ids = video.targets(cfg.annotation)
     grid = Grid(video.width, video.height, cfg.grid, info["factor"])
-    context, sampling = video.context(cfg.context)
+    context, sampling = video.context(cfg.context, indices=context_ids)
     messages = build_messages(instruction, grid)
     directory = run / "context"
     directory.mkdir()

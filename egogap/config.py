@@ -8,7 +8,15 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
 
 PACKAGE = Path(__file__).resolve().parent
 Unit = Annotated[float, Field(ge=0, le=1)]
@@ -37,10 +45,19 @@ class Model(Settings):
 
 
 class Context(Settings):
-    sampling: Literal["uniform", "manual"]
+    sampling: Literal["uniform", "three_signal", "manual"]
     num_frames: PositiveInt
     max_long_side: PositiveInt
     frame_indices: list[NonNegativeInt] | None
+
+    @model_validator(mode="after")
+    def sampling_options(self):
+        if self.sampling == "three_signal":
+            if self.num_frames < 2:
+                raise ValueError("three_signal requires context.num_frames >= 2 for the endpoints")
+            if self.frame_indices is not None:
+                raise ValueError("Set context.frame_indices to null for three_signal sampling")
+        return self
 
 
 class Annotation(Settings):

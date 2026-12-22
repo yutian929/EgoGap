@@ -58,12 +58,15 @@ def run_log(run, level):
         logger.setLevel(previous)
 
 
-def execute(run, cfg, source=None, instruction=None, *, pool=None):
+def execute(run, cfg, source=None, instruction=None, *, pool=None, context_ids=None):
     started = time.perf_counter()
     with locked(run) as lock_fd, run_log(run, cfg.logging.level):
         log.info("Output %s", run)
         try:
-            meta = initialize(run, cfg, source, instruction) if source else verify_resume(run, cfg)
+            if source is not None:
+                meta = initialize(run, cfg, source, instruction, context_ids=context_ids)
+            else:
+                meta = verify_resume(run, cfg)
             ids, fingerprint = meta["indices"], meta["fingerprint"]
             count = len(ids)
             shape = (cfg.grid.rows, cfg.grid.cols)

@@ -24,6 +24,11 @@ class Result:
         probs = folder / "probabilities.npy"
         self.probabilities = np.load(probs) if probs.exists() else None
 
+    @property
+    def context_indices(self):
+        """Source frames shown to the teacher, distinct from the frames it labels."""
+        return read_json(self.path / "context/sampling.json")["frames_indices"]
+
     def save(self, directory):
         """Save the complete run, including the RGB snapshot for array inputs."""
         destination = Path(directory).expanduser().resolve()
