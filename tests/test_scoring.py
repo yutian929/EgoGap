@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from egogap.config import load_config
-from egogap.scoring import extract, score_letter_probs
+from egogap.scoring import ANSWERS, extract, score_letter_probs
 from egogap.teacher import HindsightTeacher
 
 
@@ -14,8 +14,7 @@ class TestScoring(unittest.TestCase):
         self.probs = {"No": math.log(0.5), "Yes": math.log(0.5)}
 
     def test_binary_softmax_and_entropy(self):
-        self.assertEqual(self.cfg.teacher.scoring.levels, ["No", "Yes"])
-        self.assertEqual(self.cfg.teacher.scoring.weights, [0.0, 1.0])
+        self.assertEqual(ANSWERS, ("No", "Yes"))
         v = score_letter_probs(self.probs, self.cfg.teacher.scoring)
         self.assertTrue(v["valid"])
         self.assertAlmostEqual(v["score"], 0.5)
@@ -23,19 +22,17 @@ class TestScoring(unittest.TestCase):
         skewed = {"No": math.log(0.04), "Yes": math.log(0.96)}
         self.assertAlmostEqual(score_letter_probs(skewed, self.cfg.teacher.scoring)["score"], 0.96)
 
-    def test_custom_five_levels(self):
-        cfg5 = load_config(
-            overrides={
-                "teacher": {
-                    "scoring": {"levels": list("ABCDE"), "weights": [0, 0.25, 0.5, 0.75, 1]}
-                }
-            }
-        )
-        p5 = dict.fromkeys("ABCDE", math.log(0.2))
-        v = score_letter_probs(p5, cfg5.teacher.scoring)
-        self.assertTrue(v["valid"])
-        self.assertAlmostEqual(v["score"], 0.5)
-        self.assertAlmostEqual(v["entropy"], math.log(5))
+    def test_binary_protocol_and_probability_mass(self):
+        for name, value in (("levels", list("ABCDE")), ("weights", [0.2, 0.8])):
+            with self.assertRaisesRegex(ValueError, "extra_forbidden"):
+                load_config({"teacher": {"scoring": {name: value}}})
+        cfg = self.cfg.teacher.scoring
+        result = score_letter_probs({"No": math.log(0.192), "Yes": math.log(0.768)}, cfg)
+        self.assertAlmostEqual(result["score"], 0.8)
+        self.assertEqual(result["score"], result["probs"]["Yes"])
+        result = score_letter_probs({"No": math.log(0.01), "Yes": math.log(0.89)}, cfg)
+        self.assertEqual(result["error"], "low_probability_mass")
+        self.assertIsNone(result["score"])
 
     def test_invalid_does_not_create_neutral_target(self):
         cases = [{}, {"No": -1}, {"No": -3, "Yes": -3}, {"No": math.log(0.5), "Yes": float("-inf")}]
@@ -59,7 +56,22 @@ class TestScoring(unittest.TestCase):
         record = extract(o, ids, self.cfg)
         self.assertEqual(record["prompt_tokens"], 3)
         self.assertEqual(record["num_cached_tokens"], 2)
-        self.assertEqual(record["raw_logprobs"], self.probs)
+        self.assertNotIn("raw_logprobs", record)
+        self.cfg.output.save_raw_logprobs = True
+        self.assertEqual(extract(o, ids, self.cfg)["raw_logprobs"], self.probs)
+
+    def test_default_whole_frame_and_explicit_smaller_batch(self):
+        teacher = HindsightTeacher.__new__(HindsightTeacher)
+        teacher.cfg, teacher.sampling = self.cfg, "first"
+        teacher._generate = Mock(side_effect=lambda images, _: [{"valid": True} for _ in images])
+        teacher.predict(list(range(192)))
+        teacher._generate.assert_called_once()
+        self.cfg.teacher.inference.batch_size = 144
+        teacher._generate.reset_mock()
+        teacher.predict(list(range(192)))
+        self.assertEqual(
+            [len(call.args[0]) for call in teacher._generate.call_args_list], [144, 48]
+        )
 
     def test_retry_only_bad_cells_without_reordering(self):
         teacher = HindsightTeacher.__new__(HindsightTeacher)

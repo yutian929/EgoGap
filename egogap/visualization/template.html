@@ -453,13 +453,8 @@
       const LABELS = {
         No: "No 可模糊屏蔽",
         Yes: "Yes 保持清晰",
-        A: "A 无关背景",
-        B: "B 少量上下文",
-        C: "C 空间参照",
-        D: "D 重要证据",
-        E: "E 核心证据",
       };
-      (D.levels || ["A", "B", "C", "D", "E"]).map((k) => LABELS[k] || k).forEach((label, j) => {
+      D.levels.map((k) => LABELS[k]).forEach((label, j) => {
         const p = probs?.[j],
           row = document.createElement("div");
         row.className = "bin";

@@ -70,9 +70,7 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(cfg.grid.box.color_description, "blue")
             cfg.gpu = "9"
             self.assertEqual(teacher.config.gpu, "0")
-        self.assertEqual(
-            load_config({"teacher": {"grid": {"box": {"color": "cyan"}}}}).teacher.grid.box.width, 4
-        )
+        self.assertIsNone(load_config().teacher.grid.box.width)
         with self.assertRaises(ValueError):
             load_config({"teacher": {"grid": {"columns": 3}}})
         with self.assertRaises(ValueError):
@@ -92,14 +90,14 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(teacher.config.grid.box.width, 3)
             self.assertEqual(teacher.config.gpu, "0")
             self.assertEqual(cfg.teacher.gpu, "2")
-            self.assertEqual(teacher.config.scoring.levels, ["No", "Yes"])
+            self.assertEqual(teacher.config.scoring.min_probability_mass, 0.95)
 
     @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_arrays_sparse_save_visualize_and_resume(self, submit):
         original_handlers = list(logging.getLogger().handlers)
         with EgoGap(config=self.config, gpu="0,1") as teacher:
             result = teacher.annotate(self.frames, "Pick up.", fps=25, target_frames=[1, 3])
-            self.assertEqual(teacher.config.annotation.frames, None)
+            self.assertEqual(teacher.config.annotation.stride, 1)
             self.assertEqual(result.relevance.shape, (2, 3, 4))
             self.assertEqual(result.probabilities.shape, (2, 3, 4, 2))
             np.testing.assert_array_equal(np.isfinite(result.relevance), result.valid_mask)
@@ -126,6 +124,25 @@ class TestAPI(unittest.TestCase):
         (saved / "input.npy").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed"):
             resume(saved)
+
+    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    def test_auto_width_is_per_run_and_visualization_is_opt_in(self, submit):
+        with EgoGap(model=self.root, grid=(4, 3)) as teacher:
+            for w, expected in [(80, 2), (128, 3)]:
+                frames = np.zeros((1, 3 * w // 4, w, 3), dtype=np.uint8)
+                run = self.root / str(w)
+                teacher.annotate(frames, "Pick up.", fps=20, output=run)
+                self.assertEqual(read_json(run / "grid_config.json")["box"]["width"], expected)
+                self.assertEqual(egogap.Config.from_run(run).teacher.grid.box.width, expected)
+                self.assertFalse((run / "visualization").exists())
+                self.assertFalse((run / "frames/000000/rgb.jpg").exists())
+            self.assertIsNone(teacher.config.grid.box.width)
+        cfg = {"visualization": {"enabled": True}}
+        with EgoGap(config=cfg, model=self.root, grid=(4, 3)) as teacher:
+            run = self.root / "rendered"
+            teacher.annotate(self.frames[:1], "Pick up.", fps=20, output=run)
+            self.assertTrue((run / "visualization/report.html").is_file())
+            self.assertTrue((run / "visualization/overlay.mp4").is_file())
 
     @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_video_path_and_output_collision(self, submit):
@@ -212,7 +229,6 @@ class TestAPI(unittest.TestCase):
                 np.testing.assert_array_equal(
                     np.load(dest / "context/video.npy"), self.frames[expected]
                 )
-                self.assertIsNone(teacher.config.context.frame_indices)
                 saved = egogap.Config.from_run(dest)
                 self.assertEqual(saved.teacher.context, cfg.teacher.context)
                 self.assertNotIn("trajectory", saved.model_dump())
@@ -253,6 +269,34 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(video.context_indices, [0, 1, 4])
         self.assertEqual(pil.context_indices, video.context_indices)
         self.assertEqual(submit.call_count, 2)
+
+    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    def test_per_call_frame_lists_override_sampling_and_stride(self, submit):
+        cfg = self.three_signal()
+        cfg.teacher.annotation.stride = 2
+        with EgoGap(config=cfg) as teacher:
+            result = teacher.annotate(
+                self.frames,
+                "Pick up.",
+                fps=25,
+                context_frames=np.array([1, 3]),
+                target_frames=range(0, 5, 3),
+                output=self.root / "selected",
+            )
+            self.assertEqual(result.context_indices, [1, 3])
+            self.assertEqual(result.frame_indices.tolist(), [0, 3])
+            saved = egogap.Config.from_run(result.path).teacher
+            self.assertEqual(saved.inference.batch_size, 12)
+            self.assertEqual(saved.grid.box.width, 2)
+            self.assertIsNone(teacher.config.inference.batch_size)
+            self.assertEqual(resume(result.path).context_indices, [1, 3])
+            with self.assertRaisesRegex(ValueError, "requires trajectory"):
+                teacher.annotate(self.frames, "Next", fps=25)
+            result = teacher.annotate(self.frames, "Next", fps=25, context_frames=[0, 4])
+            self.assertEqual(result.frame_indices.tolist(), [0, 2, 4])
+            self.assertEqual(result.context_indices, [0, 4])
+            with self.assertRaisesRegex(ValueError, "context_frames"):
+                teacher.annotate(self.frames, "Next", fps=25, context_frames=[0, 0])
 
     def test_context_mode_configuration(self):
         self.assertEqual(load_config().teacher.context.sampling, "uniform")

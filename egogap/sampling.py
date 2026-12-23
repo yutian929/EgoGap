@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -263,14 +264,16 @@ def select_frames(arms, n, *, settings=MotionSettings(), frame_count=None):
 
 
 def checked_indices(indices, count, name):
+    ids = list(indices)
     if (
-        not indices
-        or list(indices) != sorted(set(indices))
-        or indices[0] < 0
-        or indices[-1] >= count
+        not ids
+        or any(isinstance(i, bool) or not isinstance(i, (int, np.integer)) for i in ids)
+        or ids[0] < 0
+        or ids[-1] >= count
+        or any(a >= b for a, b in pairwise(ids))
     ):
-        raise ValueError(f"{name} must be nonempty, unique, ascending, within [0, {count - 1}]")
-    return list(indices)
+        raise ValueError(f"{name} must contain increasing integers within [0, {count - 1}]")
+    return [int(i) for i in ids]
 
 
 def sample_context(
@@ -288,8 +291,6 @@ def sample_context(
         or frame_count < 1
     ):
         raise ValueError("Expected a positive video frame count")
-    if context.sampling == "manual":
-        return checked_indices(context.frame_indices, frame_count, "teacher.context.frame_indices")
     if context.sampling == "uniform":
         return (
             np.linspace(0, frame_count - 1, min(context.num_frames, frame_count))

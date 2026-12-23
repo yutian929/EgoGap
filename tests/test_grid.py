@@ -36,6 +36,22 @@ class TestGrid(unittest.TestCase):
         self.assertEqual((r, b), (0, 0))
         self.assertEqual(image.getpixel((620, 335)), (0, 0, 0))
 
+    def test_outline_scales_with_source_cells_without_changing_defaults(self):
+        settings = load_config({"teacher": {"grid": {"rows": 12}}}).teacher.grid
+        for size, width in [((320, 240), 2), ((640, 480), 4), ((1280, 960), 4)]:
+            grid = Grid(*size, settings, 32)
+            self.assertEqual(grid.describe()["box"]["width"], width)
+            self.assertIsNone(settings.box.width)
+        grid = Grid(320, 240, settings, 32)
+        query = grid.query(Image.new("RGB", (320, 240)), 0)
+        self.assertEqual(query.getpixel((1, 10)), (0, 255, 0))
+        self.assertEqual(query.getpixel((2, 10)), (0, 0, 0))
+        settings.box.width = 3
+        self.assertEqual(grid.box_width, 3)
+        settings.box.width = 10
+        with self.assertRaisesRegex(ValueError, "outline"):
+            Grid(320, 240, settings, 32)
+
     def test_configured_box_and_prompt_agree(self):
         for value, rgb, word in [
             ("green", (0, 255, 0), "green"),

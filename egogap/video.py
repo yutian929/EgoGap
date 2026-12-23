@@ -108,13 +108,10 @@ class Video:
                 raise ValueError("No frames decoded")
             return cls(path, *size, fps, times, pts, str(stream.time_base), missing, sha256(path))
 
-    def targets(self, cfg):
-        if cfg.frames is not None:
-            return checked_indices(cfg.frames, self.count, "teacher.annotation.frames")
-        stop = self.count if cfg.end_frame is None else cfg.end_frame
-        if stop > self.count or cfg.start_frame >= stop:
-            raise ValueError(f"Invalid annotation range for {self.count} frames")
-        return list(range(cfg.start_frame, stop, cfg.stride))
+    def targets(self, cfg, indices=None):
+        if indices is not None:
+            return checked_indices(indices, self.count, "target_frames")
+        return list(range(0, self.count, cfg.stride))
 
     def context_indices(self, cfg, *, trajectory=None):
         return sample_context(cfg, self.count, fps=self.fps, trajectory=trajectory)
@@ -142,7 +139,7 @@ class Video:
         ids = (
             self.context_indices(cfg)
             if indices is None
-            else checked_indices(indices, self.count, "resolved context indices")
+            else checked_indices(indices, self.count, "context_frames")
         )
         scale = min(1.0, cfg.max_long_side / max(self.width, self.height))
         size = tuple(max(1, round(x * scale)) for x in (self.width, self.height))

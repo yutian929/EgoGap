@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -26,38 +27,29 @@ MODEL_NAMES = {
 }
 Unit = Annotated[float, Field(ge=0, le=1)]
 Pixel = Annotated[int, Field(ge=0, le=255)]
-MemoryFraction = Annotated[float, Field(gt=0, le=1)]
+LocalPath = Annotated[Path, AfterValidator(lambda p: p.expanduser().resolve())]
 
 
 class Settings(BaseModel):
+    """Required options live in default.yaml. Advanced options carry their defaults here."""
+
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
 
 class Context(Settings):
-    sampling: Literal["uniform", "three_signal", "manual"]
+    sampling: Literal["uniform", "three_signal"]
     num_frames: PositiveInt
-    max_long_side: PositiveInt
-    frame_indices: list[NonNegativeInt] | None
+    max_long_side: PositiveInt = 448
 
     @model_validator(mode="after")
     def sampling_options(self):
-        if self.sampling == "three_signal":
-            if self.num_frames < 2:
-                raise ValueError(
-                    "three_signal requires teacher.context.num_frames >= 2 for the endpoints"
-                )
-            if self.frame_indices is not None:
-                raise ValueError(
-                    "Set teacher.context.frame_indices to null for three_signal sampling"
-                )
+        if self.sampling == "three_signal" and self.num_frames < 2:
+            raise ValueError("three_signal requires teacher.context.num_frames >= 2 for endpoints")
         return self
 
 
 class Annotation(Settings):
     stride: PositiveInt
-    frames: list[NonNegativeInt] | None
-    start_frame: NonNegativeInt
-    end_frame: PositiveInt | None
 
 
 # Use the same RGB triplet to draw the box and name it in the model prompt.
@@ -76,8 +68,8 @@ BOX_COLORS = {
 
 
 class Box(Settings):
-    color: tuple[Pixel, Pixel, Pixel]
-    width: PositiveInt
+    color: tuple[Pixel, Pixel, Pixel] = BOX_COLORS["green"]
+    width: PositiveInt | None = None  # Use the source cell size when omitted.
 
     @field_validator("color", mode="before")
     @classmethod
@@ -102,67 +94,41 @@ class Box(Settings):
 class GridSettings(Settings):
     cols: Annotated[int, Field(ge=2)]
     rows: Annotated[int, Field(ge=2)]
-    min_cell_px: PositiveInt
-    max_long_side: Annotated[int, Field(ge=224)]
-    box: Box
+    min_cell_px: PositiveInt = 16
+    max_long_side: Annotated[int, Field(ge=224)] = 640
+    box: Box = Field(default_factory=Box)
 
 
 class Inference(Settings):
-    batch_size: PositiveInt
-    temperature: Literal[0.0]
-    max_tokens: Literal[1]
-    logprobs: Annotated[int, Field(ge=5, le=20)]
-    warmup: bool
+    batch_size: PositiveInt | None = None  # Submit a whole frame by default.
+    logprobs: Annotated[int, Field(ge=5, le=20)] = 20
 
 
 class Scoring(Settings):
-    levels: list[str]
-    weights: list[Unit]
-    min_probability_mass: Unit
-    max_retries: NonNegativeInt
-
-    @field_validator("levels", mode="before")
-    @classmethod
-    def validate_levels(cls, value):
-        if not isinstance(value, list) or len(value) < 2:
-            raise ValueError("Provide at least two distinct scoring levels")
-        items = ["Yes" if x is True else "No" if x is False else str(x).strip() for x in value]
-        if any(not x for x in items) or len(set(items)) != len(items):
-            raise ValueError("Scoring levels must be non-empty and distinct")
-        return items
-
-    @field_validator("weights")
-    @classmethod
-    def validate_weights(cls, value, info):
-        levels = info.data.get("levels")
-        if levels is not None and len(value) != len(levels):
-            raise ValueError("Number of weights must match number of scoring levels")
-        if len(value) < 2 or sorted(value) != value or value[0] == value[-1]:
-            raise ValueError("Provide non-decreasing weights spanning at least two values")
-        return value
+    min_probability_mass: Unit = 0.95
+    max_retries: NonNegativeInt = 1
 
 
 class Visualization(Settings):
     enabled: bool
-    colormap: str
-    overlay_alpha: Unit
-    save_frame_preview: bool
-    save_query_examples: bool
-    save_all_queries: bool
-    export_video: bool
-    export_html: bool
+    colormap: str = "inferno"
+    overlay_alpha: Unit = 0.55
+    save_frame_preview: bool = True
+    save_query_examples: bool = True
+    save_all_queries: bool = False
+    export_video: bool = True
+    export_html: bool = True
 
 
 class Output(Settings):
-    root: Path
-    save_rgb: bool
-    save_probabilities: bool
-    save_raw_logprobs: bool
+    save_rgb: bool = False
+    save_probabilities: bool = True
+    save_raw_logprobs: bool = False
 
 
 class Logging(Settings):
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
-    progress_bar: bool
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    progress_bar: bool = True
 
 
 def resolve_teacher_model(name: str) -> Path:
@@ -178,18 +144,15 @@ class TeacherSettings(Settings):
     model: str
     dtype: Literal["bfloat16", "float16", "auto"]
     gpu: str
-    gpu_memory_utilization: (
-        MemoryFraction | dict[Literal["qwen8b", "qwen32b", "rynn9b"], MemoryFraction]
-    )
-    max_model_len: PositiveInt
-    prefix_caching: bool
-    max_num_seqs: PositiveInt | None
-    max_num_batched_tokens: PositiveInt | None
+    gpu_memory_utilization: Annotated[float, Field(gt=0, le=1, strict=True)]
     context: Context
     annotation: Annotation
     grid: GridSettings
-    inference: Inference
-    scoring: Scoring
+    max_model_len: PositiveInt = 16384
+    max_num_seqs: PositiveInt | None = None
+    max_num_batched_tokens: PositiveInt | None = None
+    inference: Inference = Field(default_factory=Inference)
+    scoring: Scoring = Field(default_factory=Scoring)
 
     @field_validator("model", mode="before")
     @classmethod
@@ -209,16 +172,19 @@ class TeacherSettings(Settings):
         return Path(self.model)
 
     @property
-    def memory_fraction(self) -> float:
-        # Resolve after all overrides, including EgoGap(model=..., config=cfg).
-        budget = self.gpu_memory_utilization
-        if isinstance(budget, float):
-            return budget
-        folder = self.model_path.name
-        for key, name in MODEL_NAMES.items():
-            if folder == name:
-                return budget.get(key, 0.88)
-        return 0.88
+    def use_eager(self):
+        return self.model_path.name in (MODEL_NAMES["qwen32b"], MODEL_NAMES["rynn9b"])
+
+    @property
+    def scheduler_limits(self):
+        """Limit prefill on a single 80 GB GPU. Otherwise use the vLLM defaults."""
+        limits = {}
+        if self.use_eager:
+            limits.update(max_num_seqs=16, max_num_batched_tokens=4096)
+        for key in ("max_num_seqs", "max_num_batched_tokens"):
+            if (value := getattr(self, key)) is not None:
+                limits[key] = value
+        return limits
 
     @field_validator("gpu", mode="before")
     @classmethod
@@ -230,26 +196,26 @@ class TeacherSettings(Settings):
 
 
 class EVPSettings(Settings):
-    backbone: Path
-    clip_dir: Path
+    backbone: LocalPath | None = None
+    clip_dir: LocalPath | None = None
 
 
 class StudentTraining(Settings):
     epochs: PositiveInt
     batch_size: PositiveInt
     lr: Annotated[float, Field(gt=0, allow_inf_nan=False)]
-    weight_decay: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     flip: bool
-    seed: NonNegativeInt
+    weight_decay: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.01
+    seed: NonNegativeInt = 1222
 
 
 class StudentSettings(Settings):
     model: str
     device: str = Field(pattern=r"^(auto|cpu|cuda(:[0-9]+)?|mps)$")
-    checkpoint: Path | None
-    sigma: Annotated[float, Field(gt=0, allow_inf_nan=False)]
-    evp: EVPSettings
+    checkpoint: LocalPath | None
     train: StudentTraining
+    sigma: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 4.0
+    evp: EVPSettings = Field(default_factory=EVPSettings)
 
     @field_validator("model")
     @classmethod
@@ -266,18 +232,19 @@ class RunConfig(Settings):
 
     teacher: TeacherSettings
     visualization: Visualization
-    output: Output
-    logging: Logging
+    output: Output = Field(default_factory=Output)
+    logging: Logging = Field(default_factory=Logging)
 
 
 class Config(RunConfig):
     student: StudentSettings
 
     def save(self, path: str | Path) -> Path:
-        """Export resolved settings to a new YAML file."""
+        """Export the common settings plus any non-default advanced options."""
         destination = Path(path).expanduser()
         with destination.open("x", encoding="utf-8") as stream:
-            yaml.safe_dump(self.model_dump(mode="json"), stream, sort_keys=False)
+            values = self.model_dump(mode="json", exclude_defaults=True)
+            yaml.safe_dump(values, stream, sort_keys=False)
         return destination
 
     @staticmethod
@@ -315,11 +282,4 @@ def load_config(path: str | Path | dict | RunConfig | None = None, overrides=Non
             raise ValueError("Config must be a YAML mapping")
         merge(raw, user)
     merge(raw, overrides or {})
-    cfg = Config.model_validate(raw)
-    cfg.output.root = cfg.output.root.expanduser().resolve()
-    student = cfg.student
-    if student.checkpoint is not None:
-        student.checkpoint = student.checkpoint.expanduser().resolve()
-    student.evp.backbone = student.evp.backbone.expanduser().resolve()
-    student.evp.clip_dir = student.evp.clip_dir.expanduser().resolve()
-    return cfg
+    return Config.model_validate(raw)

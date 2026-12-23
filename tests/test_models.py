@@ -34,12 +34,44 @@ class TestModels(unittest.TestCase):
         self.assertEqual(cfg.teacher.model_path.name, "Qwen3-VL-32B-Instruct")
         path = cfg.save(self.root / "namespaced.yaml")
         raw = yaml.safe_load(path.read_text())
-        self.assertEqual(set(raw), {"teacher", "student", "visualization", "output", "logging"})
+        self.assertEqual(set(raw), {"teacher", "student", "visualization"})
         self.assertEqual(raw["teacher"]["model"], "qwen32b")
         self.assertEqual(raw["student"]["model"], "evp")
         self.assertEqual(raw["teacher"]["inference"]["batch_size"], 3)
         self.assertEqual(raw["student"]["train"]["batch_size"], 7)
         self.assertEqual(load_config(path), cfg)
+
+    def test_compact_defaults_and_optional_settings(self):
+        cfg = load_config()
+        path = cfg.save(self.root / "default.yaml")
+        default = Path(__file__).resolve().parents[1] / "egogap/configs/default.yaml"
+        self.assertEqual(yaml.safe_load(path.read_text()), yaml.safe_load(default.read_text()))
+        self.assertFalse(cfg.visualization.enabled)
+        self.assertFalse(cfg.output.save_rgb)
+        self.assertFalse(cfg.output.save_raw_logprobs)
+        self.assertTrue(cfg.output.save_probabilities)
+        cfg.output.save_rgb = True
+        cfg.student.train.seed = 10
+        cfg.teacher.grid.box.width = 2
+        user = cfg.save(self.root / "user.yaml")
+        self.assertEqual(load_config(user), cfg)
+        self.assertEqual(yaml.safe_load(user.read_text())["output"], {"save_rgb": True})
+
+    def test_removed_fields_are_rejected(self):
+        for overrides in (
+            {"output": {"root": "old"}},
+            {"teacher": {"inference": {"temperature": 0}}},
+            {"teacher": {"inference": {"max_tokens": 1}}},
+            {"teacher": {"annotation": {"start_frame": 1}}},
+            {"teacher": {"annotation": {"end_frame": 4}}},
+            {"teacher": {"annotation": {"frames": [0]}}},
+            {"teacher": {"context": {"frame_indices": [0]}}},
+        ):
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaisesRegex(ValueError, "extra_forbidden"),
+            ):
+                load_config(overrides)
 
     def test_reject_flat_config_and_old_snapshots(self):
         for key in ("model", "context", "annotation", "grid", "inference", "scoring"):
@@ -53,10 +85,10 @@ class TestModels(unittest.TestCase):
             Config.from_run(self.root)
 
     def test_named_models_and_explicit_paths(self):
-        for key, folder, fraction in [
-            ("qwen8b", "Qwen3-VL-8B-Instruct", 0.88),
-            ("qwen32b", "Qwen3-VL-32B-Instruct", 0.94),
-            ("rynn9b", "RynnBrain1.1-9B", 0.8),
+        for key, folder in [
+            ("qwen8b", "Qwen3-VL-8B-Instruct"),
+            ("qwen32b", "Qwen3-VL-32B-Instruct"),
+            ("rynn9b", "RynnBrain1.1-9B"),
         ]:
             with self.subTest(model=key):
                 installed = self.root / "share" / "egogap" / folder
@@ -65,7 +97,7 @@ class TestModels(unittest.TestCase):
                 file.write_text(f"teacher:\n  model: {key}\n")
                 cfg = load_config(file)
                 self.assertEqual(cfg.teacher.model_path, installed)
-                self.assertEqual(cfg.teacher.memory_fraction, fraction)
+                self.assertEqual(cfg.teacher.gpu_memory_utilization, 0.8)
                 self.assertEqual(load_config(cfg.save(self.root / f"{key}-saved.yaml")), cfg)
                 with EgoGap(model=key) as teacher:
                     self.assertEqual(teacher.config, cfg.teacher)
@@ -74,10 +106,10 @@ class TestModels(unittest.TestCase):
 
     def test_default_teacher_is_rynnbrain(self):
         example = Path(__file__).resolve().parents[1] / "examples/robotwin.yaml"
-        for config, budget in ((None, 0.8), (example, 0.8)):
+        for config in (None, example):
             with self.subTest(config=config), EgoGap(config=config) as teacher:
                 self.assertEqual(teacher.config.model_path.name, "RynnBrain1.1-9B")
-                self.assertEqual(teacher.config.memory_fraction, budget)
+                self.assertEqual(teacher.config.gpu_memory_utilization, 0.8)
         with patch.dict(os.environ, EGOGAP_TEACHER_MODEL="qwen8b"):
             self.assertEqual(load_config(example).teacher.model_path.name, "Qwen3-VL-8B-Instruct")
 
@@ -88,28 +120,40 @@ class TestModels(unittest.TestCase):
             self.assertEqual(cfg.teacher.model_path.name, "Qwen3-VL-8B-Instruct")
             with EgoGap(config=cfg, model="qwen32b") as teacher:
                 self.assertEqual(teacher.config.model_path.name, "Qwen3-VL-32B-Instruct")
-                self.assertEqual(teacher.config.memory_fraction, 0.94)
+                self.assertEqual(teacher.config.gpu_memory_utilization, 0.8)
             cfg.teacher.model = "qwen32b"
-            self.assertEqual(cfg.teacher.memory_fraction, 0.94)
+            self.assertEqual(cfg.teacher.gpu_memory_utilization, 0.8)
             cfg.teacher.gpu_memory_utilization = 0.81
             with EgoGap(config=cfg, model="rynn9b") as teacher:
-                self.assertEqual(teacher.config.memory_fraction, 0.81)
-            for invalid in (0, 1.1, "bad", {"rynn9b": 0}, {"unknown": 0.5}):
+                self.assertEqual(teacher.config.gpu_memory_utilization, 0.81)
+            for invalid in (0, 1.1, True, "bad", {"rynn9b": 0.8}, {"unknown": 0.5}):
                 with self.assertRaises(ValueError):
                     load_config({"teacher": {"gpu_memory_utilization": invalid}})
 
-    def test_robotwin_budgets_and_sampling_are_independent(self):
+    def test_robotwin_uses_one_budget_for_every_model(self):
         example = Path(__file__).resolve().parents[1] / "examples/robotwin.yaml"
-        cfg = load_config(example)
-        for key, fraction in (("qwen8b", 0.36), ("qwen32b", 0.94), ("rynn9b", 0.8)):
+        cfg = load_config(example, {"teacher": {"gpu_memory_utilization": 0.52}})
+        for key in ("qwen8b", "qwen32b", "rynn9b"):
             with self.subTest(model=key), EgoGap(model=key, config=cfg) as teacher:
-                self.assertEqual(teacher.config.memory_fraction, fraction)
+                self.assertEqual(teacher.config.gpu_memory_utilization, 0.52)
                 self.assertEqual(teacher.config.context.sampling, "three_signal")
                 self.assertEqual(teacher.config.context.num_frames, 8)
-        custom = load_config(example, {"teacher": {"gpu_memory_utilization": {"rynn9b": 0.52}}})
-        self.assertEqual(custom.teacher.memory_fraction, 0.52)
-        custom.teacher.model = "qwen8b"
-        self.assertEqual(custom.teacher.memory_fraction, 0.36)
+
+    def test_engine_receives_budget_and_one_token_protocol(self):
+        transformers, vllm = Mock(), Mock()
+        processor = transformers.AutoProcessor.from_pretrained.return_value
+        processor.tokenizer.encode.side_effect = [[11], [22]]
+        cfg = load_config({"teacher": {"gpu_memory_utilization": 0.71, "max_num_seqs": 32}})
+        with patch.dict("sys.modules", {"transformers": transformers, "vllm": vllm}):
+            HindsightTeacher(cfg)
+        options = vllm.LLM.call_args.kwargs
+        self.assertEqual(options["gpu_memory_utilization"], 0.71)
+        self.assertEqual(options["max_num_seqs"], 32)
+        self.assertEqual(options["max_num_batched_tokens"], 4096)
+        self.assertTrue(options["enable_prefix_caching"])
+        first, retry = vllm.SamplingParams.call_args_list
+        self.assertEqual(first.kwargs, {"temperature": 0.0, "max_tokens": 1, "logprobs": 20})
+        self.assertEqual(retry.kwargs["logprob_token_ids"], [11, 22])
 
     def test_scheduler_limits(self):
         limits = {"max_num_seqs": 32, "max_num_batched_tokens": 8192}

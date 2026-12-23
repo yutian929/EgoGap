@@ -26,7 +26,7 @@ class Grid:
                     f"Invalid teacher.grid.{axis}={n} for {size}px. "
                     f"Allowed: {divisors(size, g.min_cell_px)}"
                 )
-        if 2 * g.box.width >= min(self.cell_size):
+        if 2 * self.box_width >= min(self.cell_size):
             raise ValueError("Grid outline would hide the entire query")
         if (
             min(self.model_size) < self.factor
@@ -37,6 +37,11 @@ class Grid:
     @property
     def cell_size(self):
         return self.width // self.cfg.cols, self.height // self.cfg.rows
+
+    @property
+    def box_width(self):
+        # Roughly 10% of the shorter cell edge, capped at the original 4 px.
+        return self.cfg.box.width or min(4, max(1, round(min(self.cell_size) / 10)))
 
     @property
     def model_size(self):
@@ -66,8 +71,10 @@ class Grid:
         }
 
     def describe(self):
+        settings = self.cfg.model_dump(mode="json")
+        settings["box"]["width"] = self.box_width
         return {
-            **self.cfg.model_dump(mode="json"),
+            **settings,
             "image_size": [self.width, self.height],
             "cell_size": self.cell_size,
             "model_size": self.model_size,
@@ -83,6 +90,6 @@ class Grid:
         im = frame.copy()
         x0, y0, x1, y1 = self.cell(k)["box"]
         ImageDraw.Draw(im).rectangle(
-            (x0, y0, x1 - 1, y1 - 1), outline=self.cfg.box.color, width=self.cfg.box.width
+            (x0, y0, x1 - 1, y1 - 1), outline=self.cfg.box.color, width=self.box_width
         )
         return im.resize(self.model_size, Image.Resampling.BICUBIC)

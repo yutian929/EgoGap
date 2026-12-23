@@ -1,88 +1,28 @@
-# 通用默认配置。自定义 YAML 只需写要覆盖的字段，相对路径从运行命令的目录解析。
+# 自定义 YAML 只需写要改的字段。相对路径从运行命令的目录解析。
 teacher:
-  # qwen8b → Qwen3-VL-8B-Instruct，qwen32b → Qwen3-VL-32B-Instruct，rynn9b → RynnBrain1.1-9B
-  model: rynn9b                # 也可指定本地权重目录，或通过 EGOGAP_TEACHER_MODEL 覆盖
-  dtype: bfloat16             # 模型推理精度
-  gpu: "0"                    # 多卡写成 "0,1"，每张卡加载一份模型，按标注帧分工
-  # 按模型选择每张卡的显存比例。也可直接写成一个数，如 gpu_memory_utilization: 0.88。
-  gpu_memory_utilization:
-    qwen8b: 0.88
-    qwen32b: 0.94
-    rynn9b: 0.8
-  max_model_len: 16384        # 单条请求的 token 上限，增加上下文帧数或分辨率时注意检查
-  prefix_caching: true        # 同一示范的多次网格查询可复用相同的提示前缀
-  max_num_seqs: null          # vLLM 并发序列上限。null 使用模型预设
-  max_num_batched_tokens: null  # vLLM 每批 token 上限。null 使用模型预设
+  model: rynn9b                # rynn9b、qwen8b、qwen32b 或本地模型目录
+  dtype: bfloat16              # 推理精度可选 bfloat16、float16、auto
+  gpu: "0"                     # 多卡写 "0,1"，每张卡加载完整模型，按帧分工
+  gpu_memory_utilization: 0.8  # 每张卡的显存预算比例，所有模型共用，取值 (0, 1]
 
-  # context 选择上下文，annotation 选择需要评分的源帧。
-  context:
-    sampling: uniform       # uniform、three_signal 或 manual
-    num_frames: 16
-    max_long_side: 448
-    frame_indices: null     # manual 使用升序帧号
-
+  context:                     # 从整段示范选帧，供 Teacher 理解任务
+    sampling: uniform          # 均匀采样用 uniform，有同步机械臂轨迹可用 three_signal
+    num_frames: 16             # 上下文帧数，three_signal 至少选 2 帧，包含首尾
   annotation:
-    stride: 1
-    frames: null            # 显式帧号优先于范围和步长
-    start_frame: 0
-    end_frame: null         # 不含结束帧
+    stride: 1                  # 每隔多少帧生成标签，1 表示逐帧标注
+  grid:                        # 每格单独打分，框宽和推理批量自动计算
+    cols: 16                   # 列数须整除原图宽度
+    rows: 9                    # 行数须整除原图高度，320×240 的 RoboTwin 用 12
 
-  grid:
-    cols: 16
-    rows: 9
-    min_cell_px: 16
-    max_long_side: 640
-    box:
-      color: green          # 颜色名、RGB 列表或 "#RRGGBB"
-      width: 4
-
-  inference:
-    batch_size: 144         # 每批网格查询数
-    temperature: 0.0
-    max_tokens: 1
-    logprobs: 20
-    warmup: true
-
-  scoring:
-    levels: ["No", "Yes"]
-    weights: [0.0, 1.0]
-    min_probability_mass: 0.95
-    max_retries: 1          # 重试后仍无效的格子记为 NaN
-
-# Student 独立于上方的离线 Teacher。训练从标签读取网格大小，推理从权重读取。
-student:
-  model: evp                  # 在 egogap/student/registry.py 注册网络，可用 EGOGAP_STUDENT_MODEL 覆盖
-  device: auto                # auto 优先 CUDA，否则 CPU。也可写 cpu、cuda:1 或 mps
-  checkpoint: null            # 已训练的 .pt 文件。留空时先调用 fit()
-  sigma: 4.0                  # 高斯模糊标准差。加载权重时沿用保存值
-  evp:
-    backbone: cache/student/resnet18-f37072fd.pth  # 从头训练需要 ImageNet 权重
-    clip_dir: cache/student/clip-vit-base-patch32  # 仅首次编码未缓存的指令需要
+student:                       # 训练从标签读取网格尺寸，推理从权重读取
+  model: evp                   # 网络名，在 egogap/student/registry.py 注册
+  device: auto                 # auto 优先 CUDA，否则用 CPU，也可指定 cpu、cuda:1 或 mps
+  checkpoint: null             # 推理填已训练的 .pt 路径，留空时先调用 fit()
   train:
-    epochs: 40
-    batch_size: 24
-    lr: 0.0015
-    weight_decay: 0.01
-    flip: true                # 同步水平翻转 RGB、标签和有效掩码。有方向词时建议关闭
-    seed: 1222
+    epochs: 40                 # 训练轮数，有验证集时保留验证误差最低的一轮
+    batch_size: 24             # 每批训练图像数，推理批量由 predict() 单独指定
+    lr: 0.0015                 # AdamW 初始学习率，按轮余弦衰减
+    flip: true                 # 同时训练原图和水平翻转图，指令涉及左右时建议关闭
 
-# 指定 annotate(output=...) 时按以下设置自动导出。省略 output 时可稍后调用 result.visualize()。
 visualization:
-  enabled: true           # 关闭可跳过自动渲染，仍会生成数值标签
-  colormap: inferno       # 热力图配色
-  overlay_alpha: 0.55     # 热力图叠加权重，0 只显示原图，1 只显示热力图
-  save_frame_preview: true   # 为每个标注帧保存预览图
-  save_query_examples: true  # 每帧保存少量带框查询图，方便检查网格位置
-  save_all_queries: false    # 开启后保存每一格的查询图，长视频会占用较多磁盘
-  export_video: true      # 导出叠加视频和并排对照视频
-  export_html: true       # 导出可逐帧查看分数的 visualization/report.html
-
-output:
-  root: outputs           # 预留的输出根目录。持久保存和断点续跑请在 annotate(output=...) 指定新目录
-  save_rgb: true          # 每个标注帧另存一张原图 JPEG
-  save_probabilities: true  # 保存各格按 levels 排列的归一化概率
-  save_raw_logprobs: true   # 在 cells.jsonl 中保留各候选答案的原始对数概率
-
-logging:
-  level: INFO             # 可选 DEBUG、INFO、WARNING、ERROR
-  progress_bar: true      # 在交互式终端显示标注进度
+  enabled: false               # 开启并指定 output 时自动导出预览和报告，也可手动调用 result.visualize()

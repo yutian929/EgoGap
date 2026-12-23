@@ -43,37 +43,37 @@ student:
   model: evp
 ```
 
-| `teacher.model` | 本地权重目录名 | RoboTwin 示例的单卡显存比例 |
-|---|---|---:|
-| `qwen8b` | `Qwen3-VL-8B-Instruct` | 0.36 |
-| `qwen32b` | `Qwen3-VL-32B-Instruct` | 0.94 |
-| `rynn9b`（默认） | `RynnBrain1.1-9B` | 0.8 |
+| `teacher.model` | 本地权重目录名 |
+|---|---|
+| `rynn9b`（默认） | `RynnBrain1.1-9B` |
+| `qwen8b` | `Qwen3-VL-8B-Instruct` |
+| `qwen32b` | `Qwen3-VL-32B-Instruct` |
 
 也可用 `egogap.EgoGap(model="rynn9b")` 或环境变量 `EGOGAP_TEACHER_MODEL=rynn9b`。程序优先从当前工作目录查找表中的权重目录，然后查找当前 Python 环境的 `share/egogap/`。也可以直接传本地路径，如 `egogap.EgoGap(model="/path/to/RynnBrain1.1-9B")`。模型在第一次标注时加载，切换时新建 `EgoGap` 实例并使用新的输出目录。
 
-[RoboTwin 示例](examples/robotwin.yaml)的预算针对 80 GB A800。每张卡需要装下完整模型，多卡按标注帧分工。通用配置和示例都可按模型设置 `teacher.gpu_memory_utilization`，也可沿用单个数值覆盖所有模型。自定义目录名无法匹配表中名称时，默认使用 0.88。实际比例可查看 `cfg.teacher.memory_fraction`，也保存在运行目录的 `config.yaml`。
+所有模型共用一个 `teacher.gpu_memory_utilization` 数值，默认 `0.8` 表示每张卡的显存预算为 80%。换模型时预算保持不变。每张 GPU 都要放得下完整模型，多卡按标注帧分工。若大模型在独占的 80 GB 卡上预算不足，可按实际可用显存提高该值。
 
 三个模型使用各自的分词器读取 No、Yes 两个候选词的概率。RynnBrain1.1 自动关闭思考模式，使首个生成词直接参与打分。断点续跑会校验本次使用的视觉预处理配置。模型的分数分布可能不同，共用筛选阈值前建议先抽查标注。
 
 ## 配置
 
-`teacher` 管理模型、显存和调度，以及 `context`、`annotation`、`grid`、`inference`、`scoring` 五项标注设置。`student` 管理在线网络、权重和训练参数。`visualization`、`output`、`logging` 保留在顶层。
+[默认配置](egogap/configs/default.yaml)列出常用参数和中文说明。用户 YAML 只写改动字段即可。以 320×240 的普通视频为例，沿用默认 16 列，把行数设为 12 就能得到 20×20 像素的格子。
 
-`cfg.teacher.model` 和 `cfg.student.model` 可独立修改。实例只暴露自身的设置，分别用 `teacher.config.model` 和 `student.config.model` 读取。旧配置无法直接续跑，已生成的标签仍可用于训练。
+```yaml
+teacher:
+  grid:
+    rows: 12  # 240 像素高，分成 12 行
+```
 
-[内置默认配置](egogap/configs/default.yaml)可直接使用。要调整参数，可以在 Python 中修改配置对象，也可以传入字典或只包含改动字段的 YAML 文件。
+也可以在 Python 中调整配置。Teacher 和 Student 的模型独立选择，在实例上分别读取 `teacher.config.model` 和 `student.config.model`。
 
 ```python
 import egogap
 
 cfg = egogap.load_config()
-cfg.teacher.model = "rynn9b"
-cfg.student.model = "evp"
-cfg.teacher.grid.cols = 16
 cfg.teacher.grid.rows = 12
-cfg.teacher.grid.box.width = 2
-cfg.teacher.context.num_frames = 16
-cfg.save("my.yaml")  # 导出到新文件，已有同名文件时会报错
+cfg.teacher.context.num_frames = 8
+cfg.save("my.yaml")  # 只导出常用参数和更改过的高级选项，写入新文件
 
 with egogap.EgoGap(config=cfg, gpu="0,1") as teacher:
     print(teacher.config.grid)
@@ -85,10 +85,28 @@ with egogap.EgoGap(config=cfg, gpu="0,1") as teacher:
     )
 ```
 
-- `egogap.load_config("my.yaml")` 可以在加载模型前校验参数。`EgoGap(config="my.yaml")` 和 `EgoGap(config={"teacher": {"grid": {"rows": 12}}})` 都支持局部覆盖。
-- 配置优先级从低到高依次是内置默认值、环境变量（`EGOGAP_TEACHER_MODEL` 和 `EGOGAP_STUDENT_MODEL`）、用户配置、显式 Python 参数。相对路径从当前工作目录解析。标注目录的 `config.yaml` 只保存 Teacher 及通用设置，`teacher.model` 固定为实际使用的权重目录。
-- 网格列数和行数需分别整除输入宽高，单格短边默认至少 16 像素。查询框颜色会同步到提示词和报告。
-- 标注帧号从 0 开始，需升序且不重复。省略 `target_frames` 时按配置中的标注范围处理，默认全部帧。标注范围不影响上下文采样，默认从全段均匀选取 16 帧。
+- `egogap.load_config("my.yaml")` 在加载模型前校验配置，未知字段会报错。配置优先级由低到高为内置默认值、模型环境变量（`EGOGAP_TEACHER_MODEL` 和 `EGOGAP_STUDENT_MODEL`）、用户 YAML 或字典、显式 Python 参数。相对路径从当前工作目录解析。
+- 网格列数、行数要分别整除原图宽、高，每格短边至少 16 像素。默认框宽取格子短边的 10%，取整后限制在 1 到 4 像素。Teacher 默认一次提交一帧的全部格子，16×9 为 144 个，16×12 为 192 个。
+- 帧号从 0 开始，需升序且不重复。`target_frames` 覆盖 `teacher.annotation.stride`，例如 `range(10, 20, 4)` 只标注 10、14、18 帧。手选上下文可传 `context_frames=[0, 30, 60]`，仅影响本次调用，自动采样所需的轨迹也可省略。
+- 升级时将按模型划分的显存表改成一个数，把手动帧号移到 `annotate()`。输出目录由 `output=` 指定。旧的运行配置不能直接续跑，已完成的标签仍可通过 `egogap.Result` 读取和训练。
+
+<details>
+<summary>高级选项和运行快照</summary>
+
+[配置类](egogap/config.py)提供可选的高级设置，按需在同一份 YAML 或配置对象中覆盖。
+
+| 调整目标 | 可选参数 | 默认行为 |
+|---|---|---|
+| 单条请求和调度预算 | `teacher.max_model_len`、`teacher.max_num_seqs`、`teacher.max_num_batched_tokens` | 单条 16,384 token。RynnBrain 和 Qwen32B 调度上限为 16 条序列、4,096 token，其他模型沿用 vLLM 默认值 |
+| 上下文与带框图片的大小 | `teacher.context.max_long_side`、`teacher.grid.max_long_side` | 长边上限分别为 448、640 像素，带框图随后对齐模型视觉步长 |
+| 查询框和提交批量 | `teacher.grid.box.width`、`teacher.inference.batch_size` | 随网格自动计算 |
+| 概率检查 | `teacher.scoring.min_probability_mass`、`teacher.scoring.max_retries` | No 与 Yes 的原始概率之和至少 0.95，无效格重试一次 |
+| 额外文件 | `output.save_rgb`、`output.save_probabilities`、`output.save_raw_logprobs` | 只开启归一化概率数组，保留训练、复查和续跑所需的文件 |
+| Student 训练与出图 | `student.train.seed`、`student.train.weight_decay`、`student.sigma` | 随机种子 1222、AdamW 权重衰减 0.01、模糊标准差 4.0，加载权重时沿用保存的标准差 |
+
+运行目录的 `config.yaml` 保存 Teacher 和导出设置，包含实际模型路径、框宽、查询批量和调度预设。Student 的训练参数和网格保存在 `.pt` 文件中。
+
+</details>
 
 ## Teacher 的上下文采样
 
@@ -106,13 +124,13 @@ teacher:
 | `uniform` | 视频或 RGB 帧 | 全段等间距采样。通用默认配置使用 16 帧 |
 | `three_signal` | 视频或 RGB 帧，加上当前示范的轨迹 | 固定首尾帧，融合平移、旋转和手部构型变化，选出中间的 N−2 帧 |
 
-三信号采样要求 N ≥ 2。短于 N 帧的示范保留所有帧。运动低于噪声阈值时使用均匀分布。缺少轨迹、帧数不一致或数值无效时，程序会在启动推理前报错。原有的 `manual` 和 `teacher.context.frame_indices` 仍可用于指定已知帧号，使用三信号时请保持 `frame_indices: null`。
+三信号采样要求 N ≥ 2。短于 N 帧的示范保留所有帧。运动低于噪声阈值时使用均匀分布。缺少轨迹、帧数不一致或数值无效时，程序会在启动推理前报错。手选上下文时，`context_frames` 会覆盖自动采样方式和帧数。
 
 ### RoboTwin
 
 [示例读取器](examples/robotwin.py)在包外读取 HDF5 和指令文件，额外需要 `h5py`，无需安装仿真器。[示例配置](examples/robotwin.yaml)启用三信号 8 帧，使用 16×12 网格，每格 20×20 像素。切到 `uniform` 后，读取器完全跳过机械臂状态。
 
-在仓库根目录可以先预览帧号。这两条命令都不加载模型。加上 `--output` 后才会执行标注，此时可以用 `--targets 0 61 153` 指定标注帧。
+[独立采样脚本](examples/three_signal_sampler.py)输出可直接传给 `annotate()` 的 `context_frames`。在仓库根目录可以先预览帧号。这两条命令都不加载模型。加上 `--output` 后才会执行标注，此时可以用 `--targets 0 61 153` 指定标注帧。
 
 ```bash
 python -m examples.robotwin_sampling --episode 0
@@ -132,7 +150,7 @@ with egogap.EgoGap(config=CONFIG, gpu=0) as teacher:
 
 print(result.context_indices)   # [0, 13, 24, 47, 62, 95, 124, 153]
 print(result.relevance.shape)   # (3, 12, 16)
-print(result.path / "visualization/report.html")
+print(result.visualize())       # 按需导出网页报告和视频
 ```
 
 默认数据根目录为 `data/robotwin/place_container_plate/aloha-agilex_clean_50`，可以通过 `episode_inputs(..., root=...)` 修改。实际帧来自 HDF5，读取器会区分旧版反转通道的 JPEG 和带 XPL-RGB1 标记的标准 RGB JPEG。
@@ -179,7 +197,7 @@ with egogap.EgoGap(config=cfg) as teacher:
 
 ## 保存、读取与续跑
 
-指定 `output` 时，程序会创建新目录并保存进度。数组和 PIL 输入会保存无损 `input.npy`，各卡通过内存映射读取。视频路径输入直接使用原文件，续跑时需保留视频及路径。
+指定 `output` 时，程序会创建新目录并保存进度。默认关闭自动可视化。要在标注结束后自动生成预览、报告和视频，设置 `visualization.enabled: true`。数组和 PIL 输入会保存无损 `input.npy`，各卡通过内存映射读取。视频路径输入直接使用原文件，续跑时需保留视频及路径。
 
 省略 `output` 时使用临时目录，跳过自动渲染。临时文件的生命周期跟随 `Result`。需要保留时调用 `result.save("outputs/saved")`，再调用 `result.visualize()` 生成报告。长视频建议直接指定 `output`，避免占满临时磁盘。
 
@@ -206,13 +224,13 @@ result = egogap.resume("outputs/preview/episode0_head_camera", gpu=0)
 
 标签保存在 `labels/` 下，逐格详情见 `frames/000000/cells.jsonl`。用浏览器打开 `visualization/report.html` 查看热力图。同目录还有 `comparison.mp4` 和 `overlay.mp4`。稀疏帧预览等间隔播放，训练时以帧号和时间戳为准。
 
-默认使用[二元评分提示词](egogap/prompts/rubric.txt)。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则标为无效。有效率只反映概率和格式校验结果。
+Teacher 使用固定的[二元评分提示词](egogap/prompts/rubric.txt)，以温度 0 生成一个回答 token。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则标为无效。有效率只反映概率和格式校验结果。
 
 ## Student
 
 ### 从 Teacher 结果训练
 
-在仓库根目录运行。[示例配置](examples/student.yaml)使用 `student.model: evp`，与 Teacher 的 `teacher.model` 独立。训练需要本地的 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认从 `cache/student/` 读取，也可以在 YAML 中设置 `student.evp.backbone` 和 `student.evp.clip_dir`。权重不随源码分发。
+在仓库根目录运行。[示例配置](examples/student.yaml)使用 `student.model: evp`，与 Teacher 的 `teacher.model` 独立。训练需要本地的 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认使用 `cache/student/resnet18-f37072fd.pth` 和 `cache/student/clip-vit-base-patch32/`，也可以在 YAML 中设置 `student.evp.backbone` 和 `student.evp.clip_dir`。权重不随源码分发。
 
 ```python
 import egogap

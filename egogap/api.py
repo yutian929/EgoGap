@@ -48,27 +48,24 @@ class EgoGap:
         *,
         fps=None,
         trajectory: Trajectory | None = None,
+        context_frames=None,
         target_frames=None,
         output=None,
     ):
         """Label a video path, uint8 RGB array [T,H,W,3], or list of PIL images.
 
-        Provide fps for arrays/images. target_frames selects source frames to label
-        independently of full-video context. Give output to persist resumable progress.
-        Otherwise the Result owns a temporary run until saved or garbage collected.
+        Provide fps for arrays/images. context_frames overrides automatic context
+        sampling and target_frames overrides the annotation stride. Both accept
+        ascending source indices, e.g. range(0, 60, 4). Give output to persist
+        resumable progress. Otherwise the Result owns a temporary run.
 
-        For teacher.context.sampling="three_signal", pass trajectory as a mapping of
-        arm names to (pose, hand) pairs aligned to every frame. The other
-        samplers ignore trajectory. Only the selected images go to the VLM.
+        For automatic three_signal sampling, pass trajectory as a mapping of arm
+        names to (pose, hand) pairs aligned to every frame. Only images go to the VLM.
         """
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("Provide a nonempty instruction")
         cfg = self._cfg.model_copy(deep=True)
         teacher = cfg.teacher
-        # Freeze the effective fraction in the run snapshot for reproducible resume.
-        teacher.gpu_memory_utilization = teacher.memory_fraction
-        if target_frames is not None:
-            teacher.annotation.frames = list(target_frames)
         is_video = isinstance(frames, (str, os.PathLike))
         if is_video:
             if fps is not None:
@@ -79,14 +76,13 @@ class EgoGap:
         # Resolve trajectory-dependent indices once in the parent, before creating
         # a run, copying the RGB array or loading workers. Never cache arm data
         # on the teacher, which may be reused for other episodes.
-        context_ids = None
-        if teacher.context.sampling == "three_signal":
+        if context_frames is None and teacher.context.sampling == "three_signal":
             if is_video:
                 frames = Video.inspect(frames)
                 count, fps = frames.count, frames.fps
             else:
                 count = len(frames)
-            context_ids = sample_context(teacher.context, count, fps=fps, trajectory=trajectory)
+            context_frames = sample_context(teacher.context, count, fps=fps, trajectory=trajectory)
         if not (teacher.model_path / "config.json").is_file():
             raise ValueError(
                 f"Model not found at {teacher.model_path}. Set teacher.model, "
@@ -103,7 +99,15 @@ class EgoGap:
             run.mkdir(parents=True, exist_ok=False)
         try:
             source = frames if is_video else Video.snapshot(run, frames, fps)
-            execute(run, cfg, source, instruction.strip(), pool=self._pool, context_ids=context_ids)
+            execute(
+                run,
+                cfg,
+                source,
+                instruction.strip(),
+                pool=self._pool,
+                context_ids=context_frames,
+                target_ids=target_frames,
+            )
             return Result(run, _temporary=temporary)
         except BaseException:
             if temporary:

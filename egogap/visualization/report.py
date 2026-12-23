@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from ..config import Config
+from ..scoring import ANSWERS
 from ..session import locked
 from ..video import Video, sha256
 from ..writer import atomic_text, frame_dir, read_json
@@ -98,7 +99,7 @@ def export(run, meta, cfg, stats, summary):
             "fps": source["fps"],
             "source": Path(source["path"]).name,
             "model": cfg.teacher.model_path.name,
-            "levels": cfg.teacher.scoring.levels,
+            "levels": ANSWERS,
             "palette": palette(vis.colormap).tolist(),
             "alpha": vis.overlay_alpha,
             "context": [

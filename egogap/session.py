@@ -41,7 +41,7 @@ def locked(run):
 def teacher_snapshot(cfg):
     """Only persist annotation settings. Pin the resolved path for workers and resume."""
     params = cfg.model_dump(mode="json", exclude={"student"})
-    params["teacher"]["model"] = str(cfg.teacher.model_path)
+    params["teacher"].update(model=str(cfg.teacher.model_path), **cfg.teacher.scheduler_limits)
     return params
 
 
@@ -99,7 +99,7 @@ def environment():
     }
 
 
-def initialize(run, cfg, source, instruction, *, context_ids=None):
+def initialize(run, cfg, source, instruction, *, context_ids=None, target_ids=None):
     info = model_info(cfg.teacher.model_path)
     info["config_sha256"] = sha256(cfg.teacher.model_path / "config.json")
     info["processor_sha256"] = sha256(processor_path(cfg.teacher.model_path))
@@ -107,8 +107,11 @@ def initialize(run, cfg, source, instruction, *, context_ids=None):
         palette(cfg.visualization.colormap)
     video = source if isinstance(source, Video) else Video.inspect(source)
     log.info("Inspecting %s", video.path)
-    ids = video.targets(cfg.teacher.annotation)
+    ids = video.targets(cfg.teacher.annotation, target_ids)
     grid = Grid(video.width, video.height, cfg.teacher.grid, info["factor"])
+    # Record automatic choices on this run's private copy before computing its signature.
+    cfg.teacher.grid.box.width = grid.box_width
+    cfg.teacher.inference.batch_size = cfg.teacher.inference.batch_size or grid.count
     context, sampling = video.context(cfg.teacher.context, indices=context_ids)
     messages = build_messages(instruction, grid)
     directory = run / "context"

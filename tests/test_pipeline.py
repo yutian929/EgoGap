@@ -14,7 +14,7 @@ from PIL import Image
 
 from egogap.config import Config, load_config
 from egogap.pipeline import execute, summarize
-from egogap.scoring import score_letter_probs
+from egogap.scoring import ANSWERS, score_letter_probs
 from egogap.session import initialize, locked, verify_resume
 from egogap.visualization.report import export
 from egogap.visualization.video import mp4
@@ -25,7 +25,7 @@ from egogap.writer import assemble, complete, frame_dir, read_json, write_json
 class FakeTeacher:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.letter_ids = {k: i for i, k in enumerate(cfg.teacher.scoring.levels)}
+        self.letter_ids = {k: i for i, k in enumerate(ANSWERS)}
 
     def prepare(self, context, messages):
         self.prompt = str(messages)
@@ -33,8 +33,7 @@ class FakeTeacher:
     def predict(self, images):
         answers = []
         for k in range(len(images)):
-            n = len(self.cfg.teacher.scoring.levels)
-            lp = dict.fromkeys(self.cfg.teacher.scoring.levels, math.log(1.0 / n)) if k else {}
+            lp = dict.fromkeys(ANSWERS, math.log(0.5)) if k else {}
             r = score_letter_probs(lp, self.cfg.teacher.scoring)
             answers.append({**r, "num_cached_tokens": 8, "prompt_tokens": 10, "retries": 0})
         return answers
@@ -62,7 +61,7 @@ class TestPipeline(unittest.TestCase):
                     "model": str(self.root),
                     "gpu": "0",
                     "context": {"num_frames": 2},
-                    "annotation": {"frames": [0, 2, 4]},
+                    "annotation": {"stride": 2},
                 }
             }
         )
@@ -81,10 +80,10 @@ class TestPipeline(unittest.TestCase):
         self.assertFalse(complete(self.run, 2, "other", (9, 16)))
         self.cfg.teacher.gpu = "2"
         self.assertEqual(verify_resume(self.run, self.cfg)["indices"], [0, 2, 4])
-        self.cfg.teacher.annotation.frames = [2]
+        self.cfg.teacher.annotation.stride = 1
         with self.assertRaises(ValueError):
             verify_resume(self.run, self.cfg)
-        self.cfg.teacher.annotation.frames = [0, 2, 4]
+        self.cfg.teacher.annotation.stride = 2
         directory = frame_dir(self.run, 2)
         (directory / "cells.jsonl").write_text("damaged")
         self.assertFalse(complete(self.run, 2, self.fp, (9, 16)))
@@ -101,6 +100,9 @@ class TestPipeline(unittest.TestCase):
         saved = Config.from_run(self.run)
         self.assertEqual(saved.teacher.context.num_frames, 2)
         self.assertEqual(saved.teacher.gpu, "0")
+        self.assertEqual(saved.teacher.grid.box.width, 2)
+        self.assertEqual(saved.teacher.inference.batch_size, 144)
+        self.assertEqual(saved.teacher.gpu_memory_utilization, 0.8)
         self.assertEqual(saved.teacher.model_path, self.root)
         self.assertEqual(verify_resume(self.run, saved), self.meta)
 

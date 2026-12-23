@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .scoring import ANSWERS
 from .video import sha256
 from .visualization.frame import preview, query_examples
 
@@ -138,18 +139,13 @@ def assemble(run, ids, cfg, fingerprint):
         scores.append(a)
         masks.append(b)
         if cfg.output.save_probabilities:
-            k = len(cfg.teacher.scoring.levels)
+            k = len(ANSWERS)
             rows = [json.loads(s) for s in (d / "cells.jsonl").read_text().splitlines()]
             p = np.array(
-                [
-                    [x["probs"][c] for c in cfg.teacher.scoring.levels]
-                    if x["valid"]
-                    else [np.nan] * k
-                    for x in rows
-                ],
+                [[x["probs"][c] for c in ANSWERS] if x["valid"] else [np.nan] * k for x in rows],
                 dtype=np.float32,
             ).reshape(*shape, k)
-            if not np.allclose(p[b] @ np.asarray(cfg.teacher.scoring.weights), a[b], atol=1e-6):
+            if not np.allclose(p[..., ANSWERS.index("Yes")][b], a[b], atol=1e-6):
                 raise ValueError(f"Probability mismatch at frame {i}")
             probs.append(p)
     save_npy(out / "relevance.npy", np.stack(scores))

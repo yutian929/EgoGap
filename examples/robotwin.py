@@ -75,4 +75,4 @@ if __name__ == "__main__":
             output=ROOT / "outputs/preview/episode0_head_camera",
         )
     print(result.relevance.shape)
-    print(result.path / "visualization/report.html")
+    print(result.visualize())

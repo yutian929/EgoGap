@@ -1,18 +1,8 @@
-# RoboTwin 头部相机，320 × 240。每格 20 × 20 像素。
+# RoboTwin 头部相机 320×240，沿用默认 16 列，每格 20×20 像素。
 teacher:
-  # model: rynn9b  # 省略时使用环境变量或默认值
-  gpu_memory_utilization:
-    qwen8b: 0.36
-    qwen32b: 0.94
-    rynn9b: 0.8
-  max_model_len: 8192
+  max_model_len: 8192       # 这组 8 帧低分辨率上下文使用较短的单请求长度上限
   context:
-    sampling: three_signal  # 无轨迹时用 uniform
-    num_frames: 8
+    sampling: three_signal  # 根据位姿和夹爪变化选帧，只有视频时改为 uniform
+    num_frames: 8           # 包含示范首尾帧
   grid:
-    cols: 16
-    rows: 12
-    box:
-      width: 2
-  inference:
-    batch_size: 192
+    rows: 12                # 每帧 192 格，自动使用 2 像素边框

@@ -1,4 +1,4 @@
-"""Generate a teacher.context override from an HDF5 demonstration."""
+"""Print the context_frames argument for EgoGap.annotate() as JSON."""
 
 import argparse
 import json
@@ -19,8 +19,7 @@ def main():
     with h5py.File(args.episode, "r") as file:
         inputs = read_arms(file)
     ids = select_frames(inputs, args.num_frames, settings=MotionSettings(fps=args.fps))
-    context = {"sampling": "manual", "num_frames": len(ids), "frame_indices": ids}
-    print(json.dumps({"teacher": {"context": context}}))
+    print(json.dumps({"context_frames": ids}))
 
 
 if __name__ == "__main__":

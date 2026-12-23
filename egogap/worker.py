@@ -59,7 +59,7 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, tea
         atomic_text(run / "prompt.txt", teacher.prompt)
         write_json(run / "token_ids.json", teacher.letter_ids)
     for i, rgb, images, prep in batches(video.frames(ids), grid):
-        if not state["count"] and cfg.teacher.inference.warmup:
+        if not state["count"]:
             t = time.perf_counter()
             state["warmup"] = teacher.predict(images[:1])[0]
             state["warmup_s"] = time.perf_counter() - t

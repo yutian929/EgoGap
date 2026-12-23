@@ -1,5 +1,7 @@
 """A single-frame student. No video, timestamps, wrist images, or future frames."""
 
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -8,11 +10,14 @@ from torchvision.transforms.functional import gaussian_blur
 
 from ..video import sha256
 
+CACHE = Path("cache/student")
+
 
 def build(settings, grid, *, pretrained):
     """Only a new training run needs a standalone ImageNet backbone."""
-    weights = settings.evp.backbone if pretrained else None
-    if weights is not None:
+    weights = None
+    if pretrained:
+        weights = settings.evp.backbone or CACHE / "resnet18-f37072fd.pth"
         if not weights.is_file():
             raise FileNotFoundError(f"Set student.evp.backbone to ResNet18 weights: {weights}")
         if weights.name == "resnet18-f37072fd.pth" and sha256(weights) != (
@@ -25,7 +30,7 @@ def build(settings, grid, *, pretrained):
 @torch.no_grad()
 def encode_prompts(prompts, settings):
     """Encode once per unique instruction, outside the policy control loop."""
-    clip_dir = settings.evp.clip_dir
+    clip_dir = settings.evp.clip_dir or CACHE / "clip-vit-base-patch32"
     if not clip_dir.is_dir():
         raise FileNotFoundError(
             f"Uncached instruction. Set student.evp.clip_dir to CLIP ViT-B/32: {clip_dir}"

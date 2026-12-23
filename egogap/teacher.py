@@ -4,8 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from .config import MODEL_NAMES, PACKAGE
-from .scoring import extract
+from .config import PACKAGE
+from .scoring import ANSWERS, extract
 
 
 def processor_path(path):
@@ -53,38 +53,28 @@ class HindsightTeacher:
         from vllm import LLM, SamplingParams
 
         self.cfg = cfg
-        m, inf = cfg.teacher, cfg.teacher.inference
+        m = cfg.teacher
         self.processor = AutoProcessor.from_pretrained(str(m.model_path), local_files_only=True)
-        ids = [
-            self.processor.tokenizer.encode(ch, add_special_tokens=False) for ch in m.scoring.levels
-        ]
-        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(m.scoring.levels):
-            raise ValueError("Each scoring level must map to a distinct single token")
-        self.letter_ids = dict(zip(m.scoring.levels, (t[0] for t in ids), strict=True))
-        # Limit the internal prefill batch on a single 80 GB GPU. This does not
-        # change the number of cells sent to predict() or their order.
-        engine_options = {}
-        if m.model_path.name in (MODEL_NAMES["qwen32b"], MODEL_NAMES["rynn9b"]):
-            engine_options.update(enforce_eager=True, max_num_batched_tokens=4096, max_num_seqs=16)
-        for key in ("max_num_seqs", "max_num_batched_tokens"):
-            value = getattr(m, key)
-            if value is not None:
-                engine_options[key] = value
+        ids = [self.processor.tokenizer.encode(ch, add_special_tokens=False) for ch in ANSWERS]
+        if any(len(t) != 1 for t in ids) or len({t[0] for t in ids}) != len(ANSWERS):
+            raise ValueError("No and Yes must each map to a distinct single token")
+        self.letter_ids = dict(zip(ANSWERS, (t[0] for t in ids), strict=True))
         self.engine = LLM(
             model=str(m.model_path),
             dtype=m.dtype,
-            gpu_memory_utilization=m.memory_fraction,
+            gpu_memory_utilization=m.gpu_memory_utilization,
             max_model_len=m.max_model_len,
-            enable_prefix_caching=m.prefix_caching,
+            enable_prefix_caching=True,
+            enforce_eager=m.use_eager,
             limit_mm_per_prompt={"image": 1, "video": 1},
             mm_processor_cache_gb=4,
             max_logprobs=20,
             disable_log_stats=True,
-            **engine_options,
+            **m.scheduler_limits,
         )
-        opts = {"temperature": inf.temperature, "max_tokens": inf.max_tokens}
-        self.sampling = SamplingParams(**opts, logprobs=inf.logprobs)
-        # On retry ask vLLM for the configured token IDs, without masking the vocabulary.
+        opts = {"temperature": 0.0, "max_tokens": 1}
+        self.sampling = SamplingParams(**opts, logprobs=m.inference.logprobs)
+        # On retry ask vLLM for the two answer token IDs, without masking the vocabulary.
         self.retry = SamplingParams(**opts, logprob_token_ids=list(self.letter_ids.values()))
 
     def prepare(self, context, messages):
@@ -115,7 +105,9 @@ class HindsightTeacher:
         return [extract(out, self.letter_ids, self.cfg) for out in outputs]
 
     def predict(self, images):
-        size = self.cfg.teacher.inference.batch_size
+        if not images:
+            return []
+        size = self.cfg.teacher.inference.batch_size or len(images)
         results = []
         for start in range(0, len(images), size):
             batch = images[start : start + size]
