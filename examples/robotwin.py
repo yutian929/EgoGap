@@ -1,86 +1,59 @@
-"""Read a RoboTwin demonstration with h5py and call the generic EgoGap RGB API."""
+"""Run python -m examples.robotwin to preview sampling, --output to label, --fit to train."""
 
-import io
-import json
+import sys
 from pathlib import Path
 
-import av
-import h5py
 import numpy as np
 from PIL import Image
 
-import egogap
+# Direct script invocation also needs the checkout's experiments package.
+if __name__ == "__main__" and __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data/robotwin/place_container_plate/aloha-agilex_clean_50"
-CONFIG = Path(__file__).with_suffix(".yaml")
+from egogap import Student, Teacher
+from experiments.robotwin import data
+from experiments.robotwin.cli import parse_args, preview, save_selection
+from experiments.robotwin.end_effector import load_mask
 
-
-def decode_rgb(encoded):
-    if isinstance(encoded, np.ndarray) and encoded.ndim == 3:
-        return encoded
-    with Image.open(io.BytesIO(bytes(encoded))) as image:
-        # Legacy RoboTwin JPEGs have reversed channels. XPL-RGB1 marks standard RGB.
-        rgb = np.asarray(image.convert("RGB"))
-        return rgb if image.info.get("comment") == b"XPL-RGB1" else rgb[:, :, ::-1]
-
-
-def episode_fps(root, episode):
-    with av.open(str(Path(root) / "video" / f"episode{episode}.mp4")) as video:
-        return float(video.streams.video[0].average_rate)
+# Keep the original reader names for archived clean50 scripts.
+ROOT, DATA, CONFIG = data.ROOT, data.DATA, data.CONFIG
+decode_rgb, episode_fps, read_arms = data.decode_rgb, data.episode_fps, data.read_arms
+episode_inputs, read_episode = data.episode_inputs, data.read_episode
 
 
-def read_arms(file):
-    """RoboTwin state is already sampled at the RGB frame indices."""
-    try:
-        return {
-            side: (file[f"endpose/{side}_endpose"][:], file[f"endpose/{side}_gripper"][:])
-            for side in ("left", "right")
-        }
-    except KeyError as exc:
-        raise ValueError(
-            "three_signal requires RoboTwin endpose/{left,right}_{endpose,gripper}. "
-            "Use uniform for demonstrations without trajectories."
-        ) from exc
+def main(argv=None):
+    args, cfg = parse_args(argv)
+    if args.output is None:
+        preview(args, cfg)
+        return
 
-
-def episode_inputs(context, root=DATA, episode=0, camera="head_camera", index=7, fps=None):
-    """Build annotate kwargs. Open the episode once and read arm state only if needed."""
-    root = Path(root)
-    name = f"episode{episode}"
-    inputs = {}
-    with h5py.File(root / "data" / f"{name}.hdf5", "r") as file:
-        if context is not None and context.sampling == "three_signal":
-            inputs["trajectory"] = read_arms(file)
-        inputs["frames"] = np.stack(
-            [decode_rgb(buf) for buf in file[f"observation/{camera}/rgb"][:]]
+    inputs = episode_inputs(
+        cfg.teacher.context, args.root, args.episode, index=args.index, fps=args.fps
+    )
+    masks = load_mask(args.end_effector_mask) if cfg.end_effector.enabled else None
+    with Teacher(config=cfg, gpu=args.gpu) as teacher:
+        result = teacher.annotate(
+            **inputs, end_effector_mask=masks, target_frames=args.targets, output=args.output
         )
-    instructions = json.loads((root / "instructions" / f"{name}.json").read_text())
-    inputs["instruction"] = instructions["seen"][index]
-    inputs["fps"] = fps if fps is not None else episode_fps(root, episode)
-    return inputs
+    save_selection(
+        args.episode, cfg.teacher.context, inputs["fps"], result.context_indices, result.path
+    )
+    if masks is not None:
+        np.save(result.path / "processed_rgb.npy", result.render_rgb())
 
-
-def read_episode(root=DATA, episode=0, camera="head_camera", index=7, fps=None):
-    """Retain the original RGB, text and fps return values for video-only callers."""
-    inputs = episode_inputs(None, root, episode, camera, index, fps)
-    return inputs["frames"], inputs["instruction"], inputs["fps"]
+    if args.fit:
+        # A short example. Real training can combine many independent Teacher runs.
+        frame = result.frame_indices[0]
+        with Student(config=cfg, device=args.device) as student:
+            student.fit(result, output=result.path / "student.pt")
+            prediction = student.predict(
+                inputs["frames"][frame],
+                inputs["instruction"],
+                end_effector_mask=None if masks is None else masks[frame],
+            )
+        Image.fromarray(prediction.rgb).save(result.path / "student_rgb.png")
+        np.save(result.path / "student_relevance.npy", prediction.relevance)
 
 
 if __name__ == "__main__":
-    cfg = egogap.load_config(CONFIG)
-    inputs = episode_inputs(cfg.teacher.context, episode=0)
-    if cfg.end_effector.enabled:
-        from .robotwin_end_effector import MASKS, load_mask
-
-        inputs["end_effector_mask"] = load_mask(MASKS / "episode0.npz")
-    with egogap.EgoGap(config=cfg, gpu=0) as teacher:
-        result = teacher.annotate(
-            **inputs,
-            target_frames=[0, 61, 153],  # Omit to label the entire episode.
-            output=ROOT / "outputs/preview/episode0_head_camera",
-        )
-    print(result.relevance.shape)
-    if cfg.end_effector.enabled:
-        np.save(result.path / "processed_rgb.npy", result.render_rgb())
-    print(result.visualize())
+    main()

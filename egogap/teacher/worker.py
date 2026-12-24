@@ -10,11 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import Config
-from .grid import Grid
-from .teacher import HindsightTeacher
-from .video import Video
-from .writer import atomic_text, read_json, save_frame, write_json
+from ..config import RunConfig
+from ..grid import Grid
+from ..video import Video
+from ..writer import atomic_text, read_json, write_json
+from .checkpoints import save_frame
+from .model import HindsightTeacher
 
 
 def prepare(grid, frame, pool):
@@ -41,7 +42,7 @@ def batches(frames, grid):
 
 def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, teacher=None):
     meta = read_json(run / "metadata.json")
-    cfg = Config.from_run(run)
+    cfg = RunConfig.from_run(run)
     video = Video.from_metadata(meta["video"], run)
     grid = Grid(video.width, video.height, cfg.teacher.grid, meta["model"]["factor"])
     context = np.load(run / "context" / "video.npy"), meta["sampling"]
@@ -112,7 +113,7 @@ def serve(channel):
             os.dup2(log, 1)
             os.dup2(log, 2)
             run, shard, folder = json.loads(payload)
-            # Only the input and target frames change across calls on one EgoGap instance.
+            # Only the input and target frames change across calls on one Teacher instance.
             teacher = run_worker(Path(run), shard, status_dir=Path(folder), teacher=teacher)
         finally:
             os.close(log)

@@ -16,8 +16,8 @@ import yaml
 from numba import njit
 from scipy.spatial.transform import Rotation
 
-from .robotwin import DATA, decode_rgb
-from .robotwin_end_effector import MASKS
+from .data import DATA, decode_rgb
+from .end_effector import MASKS
 
 SIDES = ("left", "right")
 HW = (240, 320)

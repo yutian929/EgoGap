@@ -8,9 +8,10 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from ..writer import locked, read_json, write_json
+from .checkpoints import assemble, complete
 from .parallel import annotate
-from .session import initialize, locked, timestamp, verify_resume
-from .writer import assemble, complete, read_json, write_json
+from .session import initialize, timestamp, verify_resume
 
 log = logging.getLogger("egogap")
 
@@ -126,7 +127,7 @@ def execute(
                 "processed_this_run": len(pending),
             }
             if cfg.visualization.enabled:
-                from .visualization.report import export
+                from ..visualization.report import export
 
                 export(run, meta, cfg, stats, summary)
             summary.update(ended=timestamp(), wall_s=time.perf_counter() - started)

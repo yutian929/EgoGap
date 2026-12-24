@@ -13,8 +13,8 @@ from importlib.util import find_spec
 
 from tqdm import tqdm
 
+from ..writer import read_json, write_json
 from .session import timestamp
-from .writer import read_json, write_json
 
 log = logging.getLogger("egogap")
 
@@ -53,7 +53,7 @@ class WorkerPool:
                 parent, child = socket.socketpair(type=socket.SOCK_SEQPACKET)
                 with child:
                     process = subprocess.Popen(
-                        [sys.executable, "-u", "-m", "egogap.worker", str(child.fileno())],
+                        [sys.executable, "-u", "-m", "egogap.teacher.worker", str(child.fileno())],
                         pass_fds=(child.fileno(),),
                         env=env,
                         stdin=subprocess.DEVNULL,

@@ -10,11 +10,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ..config import Config
-from ..scoring import ANSWERS
-from ..session import locked
+from ..config import RunConfig
+from ..teacher.scoring import ANSWERS
 from ..video import Video, sha256
-from ..writer import atomic_text, frame_dir, read_json
+from ..writer import atomic_text, frame_dir, locked, read_json
 from .frame import palette, render
 from .video import comparison, mp4
 
@@ -122,7 +121,7 @@ def visualize(run):
     run = Path(run).resolve(strict=True)
     with locked(run):
         meta = read_json(run / "metadata.json")
-        cfg = Config.from_run(run)
+        cfg = RunConfig.from_run(run)
         cfg.visualization.export_html = cfg.visualization.export_video = True
         stats = [read_json(frame_dir(run, i) / "stats.json") for i in meta["indices"]]
         export(run, meta, cfg, stats, read_json(run / "summary.json"))

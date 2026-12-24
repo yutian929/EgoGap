@@ -4,7 +4,10 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+from egogap.end_effector import load_mask as load_pixel_mask
+
+from .data import ROOT
+
 MASKS = ROOT / "outputs/end_effector_projection/clean50"
 TEACHER = ROOT / "outputs/robotwin/place_container_plate/aloha-agilex_clean_50"
 LINKS = tuple(f"{prefix}_link{i}" for prefix in ("fl", "fr") for i in (6, 7, 8))
@@ -48,17 +51,6 @@ def load_mask(path):
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(
-            f"No end-effector mask at {path}. For clean50, run examples.robotwin_project."
+            f"No end-effector mask at {path}. For clean50, run experiments.robotwin.project."
         )
-    if path.suffix == ".npy":
-        return np.load(path, mmap_mode="r", allow_pickle=False)
-    with np.load(path, allow_pickle=False) as data:
-        masks = data["envelope"]
-        if (
-            masks.dtype != np.bool_
-            or masks.ndim != 4
-            or masks.shape[1] != 2
-            or not np.array_equal(data["t"], np.arange(len(masks)))
-        ):
-            raise ValueError("Expected dense boolean clean50 envelope [T,2,H,W] in frame order")
-        return masks.any(axis=1)
+    return load_pixel_mask(path, parts=2)

@@ -11,10 +11,10 @@ import numpy as np
 from PIL import Image
 from test_api import fake_submit
 
-from egogap import Config, EgoGap, Student, load_config
-from egogap.session import verify_resume
+from egogap import Config, Student, Teacher, load_config
 from egogap.student.data import Episode
 from egogap.student.registry import MODELS
+from egogap.teacher.session import verify_resume
 from egogap.visualization.video import mp4
 from egogap.writer import write_json
 
@@ -50,15 +50,17 @@ class TeacherFixtures(unittest.TestCase):
             self.root / "config.json",
             {"vision_config": {"patch_size": 16, "spatial_merge_size": 2}},
         )
-        self.enterContext(patch("egogap.parallel.gpu_memory", return_value={}))
-        self.enterContext(patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit))
+        self.enterContext(patch("egogap.teacher.parallel.gpu_memory", return_value={}))
+        self.enterContext(
+            patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
+        )
         cfg = {
             "teacher": {"model": self.root, "grid": {"cols": 4, "rows": 3}},
             "visualization": {"enabled": False},
             "logging": {"progress_bar": False},
             "output": {"save_rgb": False},
         }
-        self.teacher = self.enterContext(EgoGap(config=cfg))
+        self.teacher = self.enterContext(Teacher(config=cfg))
         self.rgb = np.random.default_rng(123).integers(0, 256, (5, 96, 128, 3), dtype=np.uint8)
 
     def label(self, name, task="Pick up."):
@@ -111,6 +113,15 @@ class TestStudent(TeacherFixtures):
         torch.set_num_threads(1)
         self.path = self.root / "model.pt"
         self.config = {"student": {"device": "cpu", "train": {"epochs": 2, "batch_size": 2}}}
+
+    def test_student_ignores_unrelated_teacher_options(self):
+        cfg = {"teacher": {"gpu": "bad"}, "student": {"device": "cpu"}}
+        with Student(config=cfg) as student:
+            self.assertEqual(student.config.device, "cpu")
+        with self.assertRaises(ValueError):
+            load_config(cfg)
+        with self.assertRaisesRegex(ValueError, "extra_forbidden"):
+            Student(config={"teachre": {}})
 
     def test_dilated_black(self):
         from egogap.student.evp import dilated_black
@@ -256,5 +267,17 @@ class TestStudent(TeacherFixtures):
                     restored.predict(self.rgb)
                 y = restored.predict(self.rgb, "A").relevance
                 self.assertTrue((y > restored.predict(self.rgb, "B").relevance).all())
+            # A backend with a two-argument forward also supports projected labels.
+            keep = np.zeros(self.rgb.shape[:-1], dtype=bool)
+            keep[:, 0, 0] = True
+            for mode in ("grid", "dilate"):
+                cfg = {"end_effector": {"preprocessing": mode}}
+                with Student(
+                    model="tiny", config=cfg, checkpoint=self.path, device="cpu"
+                ) as masked:
+                    pred = masked.predict(self.rgb, "A", batch_size=2, end_effector_mask=keep)
+                expected = y.copy()
+                expected[:, 0, 0] = 1
+                np.testing.assert_allclose(pred.relevance, expected, atol=1e-6)
             with self.assertRaisesRegex(ValueError, "Checkpoint model"):
                 Student(checkpoint=self.path, device="cpu")

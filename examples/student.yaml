@@ -1,7 +1,0 @@
-# 只覆盖本次实验需要的字段，其余训练参数沿用默认值。
-student:
-  model: evp  # 训练和推理使用同一网络
-  # preprocessing: soft  # 默认使用 Dilated Black (dilate)，取消注释可复现旧版模糊处理
-  # checkpoint: outputs/student.pt  # 推理时取消注释，或传入 --checkpoint
-  # train:
-  #   flip: false  # 指令包含左右方向时关闭水平翻转

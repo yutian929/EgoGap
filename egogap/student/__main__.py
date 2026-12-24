@@ -7,14 +7,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from egogap import Student, load_config
+from ..config import load_student_config
+from ..end_effector import load_mask
+from .api import Student
 
-from .robotwin_end_effector import load_mask, mask_path
 
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path(__file__).with_suffix(".yaml"))
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m egogap.student", description=__doc__)
+    parser.add_argument("--config", type=Path, help="Optional EgoGap YAML file")
     parser.add_argument("--device", help="Override student.device, e.g. cpu or cuda:0")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -29,11 +29,11 @@ def main():
     predict.add_argument("--instruction", help="Optional for single-instruction checkpoints")
     predict.add_argument("--checkpoint", type=Path, help="Override student.checkpoint")
     predict.add_argument(
-        "--end-effector-mask", type=Path, help="Boolean .npy or clean50 episode .npz"
+        "--end-effector-mask", type=Path, help="Boolean .npy or time-aligned envelope .npz"
     )
     predict.add_argument("--output", required=True, type=Path, help="New output directory")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "train":
         with Student(config=args.config, device=args.device) as student:
             stats = student.fit(args.runs, validation=args.validation, output=args.output)
@@ -48,10 +48,12 @@ def main():
     else:
         with Image.open(args.source) as image:
             rgb = np.array(image.convert("RGB"))
-    cfg = load_config(args.config)
+    cfg = load_student_config(args.config)
     mask = None
+    if args.end_effector_mask and not cfg.end_effector.enabled:
+        parser.error("Enable end_effector.preprocessing in --config to use --end-effector-mask")
     if cfg.end_effector.enabled:
-        path = args.end_effector_mask or mask_path(args.source)
+        path = args.end_effector_mask
         if path is None:
             parser.error("End-effector preprocessing requires --end-effector-mask")
         mask = load_mask(path)

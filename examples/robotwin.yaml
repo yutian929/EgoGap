@@ -6,3 +6,15 @@ teacher:
     num_frames: 8           # 包含示范首尾帧
   grid:
     rows: 12                # 每帧 192 格，自动使用 2 像素边框
+
+student:
+  model: evp
+  preprocessing: dilate      # 任务区域可选 dilate、grid、soft、none
+  # device: cpu
+  # train:
+  #   epochs: 2              # 演示用。正式训练默认 40 轮
+  #   flip: false            # 指令区分左右时建议关闭翻转
+
+end_effector:
+  preprocessing: none        # 改为 grid 或 dilate 启用同步末端掩码
+  margin_px: 0               # 投影到网格前的像素扩展量

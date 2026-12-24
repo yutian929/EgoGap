@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 
-from .config import PACKAGE
 from .scoring import ANSWERS, extract
 
 
@@ -27,7 +26,7 @@ def model_info(path):
 
 def build_messages(instruction, grid):
     def read(name):
-        return (PACKAGE / "prompts" / f"{name}.txt").read_text().strip()
+        return (Path(__file__).parent / "prompts" / f"{name}.txt").read_text().strip()
 
     def text(value):
         return {"type": "text", "text": value}

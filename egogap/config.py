@@ -269,6 +269,18 @@ class RunConfig(Settings):
     output: Output = Field(default_factory=Output)
     logging: Logging = Field(default_factory=Logging)
 
+    @staticmethod
+    def from_run(run: Path) -> "RunConfig":
+        """Load the saved snapshot independently of the current defaults."""
+        return RunConfig.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
+
+
+class StudentConfig(Settings):
+    """The parts of the shared YAML relevant to a Student."""
+
+    student: StudentSettings
+    end_effector: EndEffector = Field(default_factory=EndEffector)
+
 
 class Config(RunConfig):
     student: StudentSettings
@@ -283,11 +295,6 @@ class Config(RunConfig):
             yaml.safe_dump(values, stream, sort_keys=False)
         return destination
 
-    @staticmethod
-    def from_run(run: Path) -> RunConfig:
-        """Load the saved snapshot independently of the current defaults."""
-        return RunConfig.model_validate(yaml.safe_load((run / "config.yaml").read_text()))
-
 
 def merge(base, changes):
     for key, value in changes.items():
@@ -301,9 +308,9 @@ def merge(base, changes):
             base[key] = value
 
 
-def load_config(path: str | Path | dict | RunConfig | None = None, overrides=None) -> Config:
-    """Build independent settings from defaults and optional YAML, dict or Config."""
-    if isinstance(path, RunConfig):
+def _load(path, overrides, schema):
+    """Apply the same precedence for the full file and the two role-specific views."""
+    if isinstance(path, (RunConfig, StudentConfig)):
         path = path.model_dump()
     raw = yaml.safe_load((PACKAGE / "configs/default.yaml").read_text())
     for section in ("teacher", "student"):
@@ -322,4 +329,21 @@ def load_config(path: str | Path | dict | RunConfig | None = None, overrides=Non
             raise ValueError("Config must be a YAML mapping")
         merge(raw, user)
     merge(raw, overrides or {})
-    return Config.model_validate(raw)
+    # Drop only known sections owned by the other role. Typos at the root
+    # and in every active section must still fail validation.
+    for name in Config.model_fields.keys() - schema.model_fields.keys():
+        raw.pop(name, None)
+    return schema.model_validate(raw)
+
+
+def load_config(path: str | Path | dict | RunConfig | None = None, overrides=None) -> Config:
+    """Validate the complete configuration, including both models."""
+    return _load(path, overrides, Config)
+
+
+def load_teacher_config(path=None, overrides=None) -> RunConfig:
+    return _load(path, {"teacher": overrides or {}}, RunConfig)
+
+
+def load_student_config(path=None, overrides=None) -> StudentConfig:
+    return _load(path, {"student": overrides or {}}, StudentConfig)

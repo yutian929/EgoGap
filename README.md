@@ -1,20 +1,46 @@
 # EgoGap
 
-在自己的 Python 脚本或 notebook 中导入 `egogap`，传入 RGB 示范和任务指令，得到逐帧空间相关度数组。数据集的下载和读取由调用方负责。
-
-离线 Teacher 从示范生成标签。[Student](#student) 学习这些标签，在线用当前 RGB 和指令预测空间相关度。两者都可以[将末端执行器投影标为正例](#末端执行器投影)。
+[Teacher](egogap/teacher/api.py) 离线回看一段 RGB 示范，给各帧的网格打分。[Student](egogap/student/api.py) 学习这些标签，部署时只用当前画面和任务指令预测相关度，并返回处理后的 RGB。两者都支持[末端执行器掩码](#末端执行器投影)。
 
 ```python
-import egogap
+from egogap import Teacher, Student
 
-with egogap.EgoGap(gpu=0) as teacher:
-    result = teacher.annotate(rgb_frames, "Stack the blocks.", fps=30)
+instruction = "Stack the blocks."
+with Teacher(gpu=0) as teacher:
+    result = teacher.annotate(rgb_frames, instruction, fps=30)
 
-print(result.relevance.shape)   # (标注帧数, 网格行数, 网格列数)
-print(result.valid_mask.mean())
+# 只需要离线标签时，直接读取 result.relevance 和 result.valid_mask。
+with Student() as student:
+    student.fit(result)
+    prediction = student.predict(rgb_frames[0], instruction)
+
+print(result.relevance.shape, prediction.relevance.shape, prediction.rgb.shape)
 ```
 
 `rgb_frames` 可以是 `uint8` 格式的 `[T, H, W, 3]` RGB 数组，也可以是同尺寸的 PIL 图像列表。此例使用默认 16×9 网格，适用于 1280×720 等分辨率。输入视频路径时省略 `fps`，直接使用视频时间戳。
+
+两个类都属于 `egogap`，可以单独使用。旧代码中的 `egogap.EgoGap` 仍指向 `Teacher`。Student 训练所需的本地权重见[训练说明](#从-teacher-结果训练)。
+
+| 需要做的事 | 入口 |
+|---|---|
+| 离线标注、评分、多卡运行和续跑 | [egogap/teacher/](egogap/teacher/) |
+| 训练、预测、更换网络或图像预处理 | [egogap/student/](egogap/student/) |
+| 配置与通用数据处理 | [默认配置](egogap/configs/default.yaml)、[采样](egogap/sampling.py)、[网格](egogap/grid.py)、[投影](egogap/end_effector.py) |
+| 读取已保存的结果并导出报告 | [Result](egogap/result.py)、[可视化](egogap/visualization/) |
+| 运行 RoboTwin 示例 | [robotwin.py](examples/robotwin.py) 与 [robotwin.yaml](examples/robotwin.yaml) |
+| 修改 RoboTwin 数据格式或机械臂几何 | [experiments/robotwin/](experiments/robotwin/) |
+
+<details>
+<summary>迁移已有脚本</summary>
+
+`from egogap import EgoGap` 和 `from examples.robotwin import episode_inputs` 仍可用。新代码建议直接从 `egogap` 导入 `Teacher`、`Student`、`Result` 和 `resume`。
+
+- 采样预览和单条示范标注统一用 `python -m examples.robotwin`。不带 `--output` 时只预览帧号。单独训练或预测用 `python -m egogap.student`。
+- 旧的校验脚本如需检查运行快照，从 `egogap.teacher.session` 导入 `verify_resume`。逐帧检查从 `egogap.teacher.checkpoints` 导入 `complete`。读写 JSON 仍用 `egogap.writer`。
+- 直接调用内部调度接口的脚本从 `egogap.teacher.parallel` 导入 `WorkerPool`，从 `egogap.teacher.pipeline` 导入 `execute`。
+- RoboTwin 的 `prepare_context(root, episode, context, fps=None)` 已移到 `experiments.robotwin.data`。传入 `cfg.teacher.context`，返回 `(fps, ids)`。末端掩码工具见 `experiments.robotwin.end_effector`。
+
+</details>
 
 ## 安装
 
@@ -29,7 +55,12 @@ python -m pip install -e '.[student]'
 
 # 离线 Teacher 需要 vLLM。两者一起使用可安装 '.[vllm,student]'
 python -m pip install -e '.[vllm]'
+
+# 在源码仓库运行完整的 RoboTwin 示例。只预览采样可安装 '.[robotwin]'
+python -m pip install -e '.[robotwin,vllm,student]'
 ```
+
+安装包仅包含 `egogap` 及其资源。`examples` 和 `experiments` 随源码提供，在仓库根目录运行。通用 Teacher 和 Student 都可以直接处理自己的数据，无需 RoboTwin。
 
 ## 选择 Teacher 和 Student
 
@@ -49,7 +80,7 @@ student:
 | `qwen8b` | `Qwen3-VL-8B-Instruct` |
 | `qwen32b` | `Qwen3-VL-32B-Instruct` |
 
-也可用 `egogap.EgoGap(model="rynn9b")` 或环境变量 `EGOGAP_TEACHER_MODEL=rynn9b`。程序优先从当前工作目录查找表中的权重目录，然后查找当前 Python 环境的 `share/egogap/`。也可以直接传本地路径，如 `egogap.EgoGap(model="/path/to/RynnBrain1.1-9B")`。模型在第一次标注时加载，切换时新建 `EgoGap` 实例并使用新的输出目录。
+也可用 `egogap.Teacher(model="rynn9b")` 或环境变量 `EGOGAP_TEACHER_MODEL=rynn9b`。程序优先从当前工作目录查找表中的权重目录，然后查找当前 Python 环境的 `share/egogap/`。也可以直接传本地路径，如 `egogap.Teacher(model="/path/to/RynnBrain1.1-9B")`。模型在第一次标注时加载，切换时新建 `Teacher` 实例并使用新的输出目录。
 
 所有模型共用一个 `teacher.gpu_memory_utilization` 数值，默认 `0.8` 表示每张卡的显存预算为 80%。换模型时预算保持不变。每张 GPU 都要放得下完整模型，多卡按标注帧分工。若大模型在独占的 80 GB 卡上预算不足，可按实际可用显存提高该值。
 
@@ -75,7 +106,7 @@ cfg.teacher.grid.rows = 12
 cfg.teacher.context.num_frames = 8
 cfg.save("my.yaml")  # 只导出常用参数和更改过的高级选项，写入新文件
 
-with egogap.EgoGap(config=cfg, gpu="0,1") as teacher:
+with egogap.Teacher(config=cfg, gpu="0,1") as teacher:
     print(teacher.config.grid)
     result = teacher.annotate(
         "demo.mp4",
@@ -85,10 +116,10 @@ with egogap.EgoGap(config=cfg, gpu="0,1") as teacher:
     )
 ```
 
-- `egogap.load_config("my.yaml")` 在加载模型前校验配置，未知字段会报错。配置优先级由低到高为内置默认值、模型环境变量（`EGOGAP_TEACHER_MODEL` 和 `EGOGAP_STUDENT_MODEL`）、用户 YAML 或字典、显式 Python 参数。相对路径从当前工作目录解析。
+- `egogap.load_config("my.yaml")` 会校验整份配置。直接构造 `Teacher` 或 `Student` 时只校验本角色及共用设置，顶层拼写错误仍会报错。配置优先级由低到高为内置默认值、模型环境变量（`EGOGAP_TEACHER_MODEL` 和 `EGOGAP_STUDENT_MODEL`）、用户 YAML 或字典、显式 Python 参数。相对路径从当前工作目录解析。
 - 网格列数、行数要分别整除原图宽、高，每格短边至少 16 像素。默认框宽取格子短边的 10%，取整后限制在 1 到 4 像素。Teacher 默认一次提交一帧的全部格子，16×9 为 144 个，16×12 为 192 个。
 - 帧号从 0 开始，需升序且不重复。`target_frames` 覆盖 `teacher.annotation.stride`，例如 `range(10, 20, 4)` 只标注 10、14、18 帧。手选上下文可传 `context_frames=[0, 30, 60]`，仅影响本次调用，自动采样所需的轨迹也可省略。
-- 升级时将按模型划分的显存表改成一个数，把手动帧号移到 `annotate()`。输出目录由 `output=` 指定。旧的运行配置不能直接续跑，已完成的标签仍可通过 `egogap.Result` 读取和训练。
+- 本次目录重构保留了 Teacher 运行格式。更早采用分模型显存表的版本需要将显存预算改成一个数，把手动帧号移到 `annotate()`，用 `output=` 指定新目录。这些早期配置无法直接续跑，已完成的标签仍可通过 `egogap.Result` 读取和训练。
 
 <details>
 <summary>高级选项和运行快照</summary>
@@ -128,20 +159,32 @@ teacher:
 
 ### RoboTwin
 
-[示例读取器](examples/robotwin.py)在包外读取 HDF5 和指令文件，额外需要 `h5py`，无需安装仿真器。[示例配置](examples/robotwin.yaml)启用三信号 8 帧，使用 16×12 网格，每格 20×20 像素。切到 `uniform` 后，读取器完全跳过机械臂状态。
-
-[独立采样脚本](examples/three_signal_sampler.py)输出可直接传给 `annotate()` 的 `context_frames`。在仓库根目录可以先预览帧号。这两条命令都不加载模型。加上 `--output` 后才会执行标注，此时可以用 `--targets 0 61 153` 指定标注帧。
+[示例](examples/robotwin.py) 共用[一份 YAML](examples/robotwin.yaml)，默认用三信号选 8 帧，将 320×240 画面划分为 16 列、12 行。[读取器](experiments/robotwin/data.py) 通过 h5py 读取示范和指令，无需启动仿真器。切到 `uniform` 后跳过机械臂状态。
 
 ```bash
-python -m examples.robotwin_sampling --episode 0
-python -m examples.robotwin_sampling --episode 0 --sampling uniform -n 8
+# 只预览帧号，不加载模型。也可以通过 --hdf5 单独读取轨迹文件
+python -m examples.robotwin --episode 0
+python -m examples.robotwin --episode 0 --sampling uniform -n 8
+python -m examples.robotwin --hdf5 data/robotwin/place_container_plate/aloha-agilex_clean_50/data/episode0.hdf5 --fps 30 -n 8
+
+# 只标注三帧。省略 --targets 会标注整段示范
+python -m examples.robotwin --episode 0 --targets 0 61 153 --visualize \
+    --output outputs/preview/episode0_head_camera
+
+# 演示标注、训练和预测。可加 --device cpu 让 Student 在 CPU 上运行
+python -m examples.robotwin --episode 0 --targets 0 61 153 --fit \
+    --output outputs/robotwin_demo
 ```
+
+`--hdf5` 只输出 `context_frames`，缺省帧率为 30。整段示范模式使用 `--root` 和 `--episode`，从预览视频读取帧率，也可传 `--fps`。`--output` 指向新目录，会保存 Teacher 结果和 `selection.json`。`--fit` 另存 `student.pt`、第一张标注帧的 `student_rgb.png` 和 `student_relevance.npy`。这个小示例用于验证流程，正式训练可用多条独立示范。
+
+在 Python 中复用同一读取器时，最小标注示例如下。
 
 ```python
 import egogap
-from examples.robotwin import CONFIG, episode_inputs
+from experiments.robotwin.data import CONFIG, episode_inputs
 
-with egogap.EgoGap(config=CONFIG, gpu=0) as teacher:
+with egogap.Teacher(config=CONFIG, gpu=0) as teacher:
     result = teacher.annotate(
         **episode_inputs(teacher.config.context, episode=0),
         target_frames=[0, 61, 153],
@@ -165,7 +208,7 @@ print(result.visualize())       # 按需导出网页报告和视频
 多条示范放在同一个 `with` 中顺序调用，每张 GPU 只加载一次模型。每次调用都从本条示范选帧。退出 `with` 或调用 `teacher.close()` 会释放模型。
 
 ```python
-with egogap.EgoGap(config=CONFIG, gpu="0,1") as teacher:
+with egogap.Teacher(config=CONFIG, gpu="0,1") as teacher:
     for episode in [0, 1, 2]:
         result = teacher.annotate(
             **episode_inputs(teacher.config.context, episode=episode),
@@ -188,7 +231,7 @@ import egogap
 cfg = egogap.load_config({"teacher": {"context": {"sampling": "three_signal", "num_frames": 8}}})
 arms = {"left": (left_pose, left_hand), "right": (right_pose, right_hand)}
 ids = egogap.sample_context(cfg.teacher.context, len(rgb_frames), fps=30, trajectory=arms)
-with egogap.EgoGap(config=cfg) as teacher:
+with egogap.Teacher(config=cfg) as teacher:
     result = teacher.annotate(rgb_frames, instruction, fps=30, trajectory=arms)
     assert result.context_indices == ids
 ```
@@ -226,11 +269,13 @@ result = egogap.resume("outputs/preview/episode0_head_camera", gpu=0)
 
 标签保存在 `labels/` 下，逐格详情见 `frames/000000/cells.jsonl`。用浏览器打开 `visualization/report.html` 查看热力图。同目录还有 `comparison.mp4` 和 `overlay.mp4`。稀疏帧预览等间隔播放，训练时以帧号和时间戳为准。
 
-Teacher 使用固定的[二元评分提示词](egogap/prompts/rubric.txt)，以温度 0 生成一个回答 token。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格原始得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则原始分数为 NaN。下游训练使用最终的 `relevance` 和 `valid_mask`。
+Teacher 使用固定的[二元评分提示词](egogap/teacher/prompts/rubric.txt)，以温度 0 生成一个回答 token。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格原始得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则原始分数为 NaN。下游训练使用最终的 `relevance` 和 `valid_mask`。
+
+比较 Teacher 版本时，请固定上下文、目标帧列表和 GPU 分配。即使温度为 0，单独标注一帧与把它放在多帧任务中标注，原始概率也可能有所不同。对比 Student 或预处理方式时，建议复用同一份已保存的 Teacher 结果。
 
 ## 末端执行器投影
 
-Teacher 和 Student 共用顶层 `end_effector` 配置。默认关闭。[RoboTwin 示例配置](examples/robotwin_end_effector.yaml)已开启。夹爪、灵巧手或工具都可以传入与 Ego RGB 对齐的布尔掩码 `end_effector_mask`。将同一帧中所有需要保留的部件取并集。末端执行器完全不可见时传全 False。
+Teacher 和 Student 共用顶层 `end_effector` 配置。默认关闭。在 [RoboTwin 示例配置](examples/robotwin.yaml) 中修改 `end_effector.preprocessing`，或运行示例时传 `--end-effector grid` 或 `--end-effector dilate`。夹爪、灵巧手或工具都可以传入与 Ego RGB 对齐的布尔掩码 `end_effector_mask`。将同一帧中所有需要保留的部件取并集。末端执行器完全不可见时传全 False。
 
 ```yaml
 end_effector:
@@ -258,9 +303,10 @@ Student 单帧使用 `[H,W]`，批量使用 `[B,H,W]`，支持 NumPy 和 Torch �
 ```python
 import egogap
 import numpy as np
-from examples.robotwin_end_effector import MASKS, TEACHER, load_mask
+from experiments.robotwin.end_effector import MASKS, TEACHER, load_mask
 
-cfg = egogap.load_config("examples/robotwin_end_effector.yaml")
+cfg = egogap.load_config("examples/robotwin.yaml")
+cfg.end_effector.preprocessing = "dilate"
 run = TEACHER / "episode1/head_camera"
 mask = load_mask(MASKS / "episode1.npz")  # [T,H,W]，合并左右夹爪
 result = egogap.Result(run)
@@ -276,14 +322,14 @@ with egogap.Student(config=cfg, checkpoint="outputs/robotwin_pi05_elevation_clea
 
 复用旧结果时，`render_rgb` 按 `result.frame_indices` 取帧，返回 `uint8 [N,H,W,3]`，原文件保持不变。需要用这些标签训练时，可在内存中设置 `result.relevance = teacher_scores` 和 `result.valid_mask = np.isfinite(teacher_scores)`，再把这个 `result` 传给 `student.fit`。
 
-`python -m examples.student --config examples/robotwin_end_effector.yaml --device cpu predict` 在读取标准 clean50 头相机的 `input.npy` 时会匹配对应的投影。其他路径传 `--end-effector-mask` 指定布尔 `.npy` 或对应的 clean50 `.npz`。`examples.robotwin_sampling` 开启此选项并传 `--output` 时会额外导出 `processed_rgb.npy`。
+`python -m examples.robotwin` 启用末端掩码后，按默认数据根目录和示范编号自动寻找 clean50 投影，标注完成后导出 `processed_rgb.npy`。自定义根目录需要传 `--end-effector-mask`。通用 `python -m egogap.student` 推理时若已在 YAML 中启用投影，请显式传入 `--end-effector-mask`，支持布尔 `.npy` 或包含连续帧号 `t` 和 `envelope` 的 `.npz`。
 
 ### 仿真与离线投影
 
 在线 RoboTwin 优先用头相机**同一次曝光**的分割 ID。重置场景后按名称重新获取左右掌部和夹指的 ID，排除腕相机与其余臂段。低机位用 `View.capture()` 返回的 `actors`，避免恢复支架后重新曝光。
 
 ```python
-from examples.robotwin_end_effector import end_effector_ids, visible_mask
+from experiments.robotwin.end_effector import end_effector_ids, visible_mask
 
 ids = end_effector_ids(sim.robot)  # 每次 reset 后
 actors = head.get_picture("Segmentation")[..., 1]  # 与 head_rgb 对应
@@ -296,7 +342,7 @@ pred = student.predict(head_rgb, instruction, end_effector_mask=mask)
 若策略直接使用 EVP 的原始分数，保留任务分数和末端命中格两个输入，避免把 `grid` 也扩张一圈。下例使用同一设备上的 Torch 批量张量。
 
 ```python
-from egogap.student.evp import preprocess
+from egogap.student.preprocessing import preprocess
 
 ee = cfg.end_effector
 cells = None
@@ -308,12 +354,12 @@ processed_rgb, relevance = preprocess(
 )
 ```
 
-原版 clean50 HDF5 没有逐像素分割。`examples.robotwin_project` 用头相机内外参、末端位姿和 ALOHA-AgileX 的三维网格投影。`projected` 使用指令开度，`load_mask` 默认读取覆盖夹指全行程的 `envelope`，抓住物体时可减少漏保，可能额外保留周围背景和遮挡物。`tcp_camera` 是相机坐标系的抓取中心（米），`tcp_uv` 是像素坐标。第二维依次为左、右。抓取中心出画时，夹指仍可能可见。
+原版 clean50 HDF5 没有逐像素分割。`experiments.robotwin.project` 用头相机内外参、末端位姿和 ALOHA-AgileX 的三维网格投影。`projected` 使用指令开度，`load_mask` 默认读取覆盖夹指全行程的 `envelope`，抓住物体时可减少漏保，可能额外保留周围背景和遮挡物。`tcp_camera` 是相机坐标系的抓取中心（米），`tcp_uv` 是像素坐标。第二维依次为左、右。抓取中心出画时，夹指仍可能可见。
 
-重新生成时另需 `h5py`、`scipy`、`numba` 和 `opencv-python-headless`。下例在新目录中验证单条示范。省略 `--episodes` 处理全部 50 条。
+重新生成时用 `python -m pip install -e '.[projection]'` 安装投影依赖。下例在新目录中验证单条示范。省略 `--episodes` 处理全部 50 条。
 
 ```bash
-python -m examples.robotwin_project \
+python -m experiments.robotwin.project \
   --assets outputs/robotwin_pi05_elevation_clean50/sim/assets/embodiments/aloha-agilex \
   --episodes 1 --output outputs/projection_check
 ```
@@ -322,13 +368,13 @@ python -m examples.robotwin_project \
 
 ### 从 Teacher 结果训练
 
-在仓库根目录运行。[示例配置](examples/student.yaml)使用 `student.model: evp`，与 Teacher 的 `teacher.model` 独立。训练需要本地的 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认使用 `cache/student/resnet18-f37072fd.pth` 和 `cache/student/clip-vit-base-patch32/`，也可以在 YAML 中设置 `student.evp.backbone` 和 `student.evp.clip_dir`。权重不随源码分发。
+[默认配置](egogap/configs/default.yaml)使用 `student.model: evp`，与 Teacher 的 `teacher.model` 独立。训练需要本地的 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认使用 `cache/student/resnet18-f37072fd.pth` 和 `cache/student/clip-vit-base-patch32/`，也可以在 YAML 中设置 `student.evp.backbone` 和 `student.evp.clip_dir`。权重不随源码分发。
 
 ```python
 import egogap
 
 # result 是 teacher.annotate(...) 的返回值，也可以换成标注完成的目录。
-with egogap.Student(config="examples/student.yaml") as student:
+with egogap.Student() as student:
     metrics = student.fit(result, output="outputs/student.pt")
     print(metrics["selected_epoch"], metrics["history"][-1])
     pred = student.predict(rgb_frames[0], "Stack the blocks.")
@@ -356,15 +402,17 @@ EVP 默认使用 **Dilated Black**（`student.preprocessing: dilate`）。选中
 
 单张 PIL 图像或 `uint8 [H,W,3]` 数组返回单张 RGB 和二维掩码。策略可直接传 `[0,1]` 浮点 Torch 张量，形状为 `[3,H,W]` 或 `[B,3,H,W]`，输出也为 Student 设备上的张量。一个批次共用一条指令。只有一条缓存指令时可省略指令，遇到新指令才加载 CLIP。加载已有权重无需单独的 ResNet18 文件，也无需启动 Teacher。
 
-### RoboTwin 命令行示例
+### Student 命令行
+
+安装 Student 依赖后，可在任意目录运行 `python -m egogap.student --help`。`train` 接收已完成的 Teacher 目录，`predict` 接收单张 RGB 图像或 `input.npy`，均可在子命令前指定 `--config`、`--device`。
 
 在 `thunderzhang` 的仓库根目录可用现有环境 `cache/qwen3vl_vllm/env/bin/python`。以下示例先用已恢复的历史权重预测第 61 帧，再以两条已完成的示范演示训练和验证。输出路径需为新路径。
 
 ```bash
 RUN=outputs/robotwin/place_container_plate/aloha-agilex_clean_50
-python -m examples.student --device cpu predict "$RUN/episode0/head_camera/input.npy" \
+python -m egogap.student --device cpu predict "$RUN/episode0/head_camera/input.npy" \
     --frame 61 --checkpoint cache/student/evp.pt --output outputs/student_preview
-python -m examples.student --config examples/student.yaml train "$RUN/episode0/head_camera" \
+python -m egogap.student --config examples/robotwin.yaml train "$RUN/episode0/head_camera" \
     --validation "$RUN/episode1/head_camera" --output outputs/student_demo.pt
 ```
 
@@ -374,6 +422,6 @@ python -m examples.student --config examples/student.yaml train "$RUN/episode0/h
 
 当前实现 [EVP](egogap/student/evp.py) 冻结 ResNet18 的前三组残差层和 CLIP 文本编码器。训练会更新 113,089 个掩码头参数。FiLM 用指令调制多尺度视觉特征，生成逐格相关度。预处理方式只影响输出的 RGB。
 
-新模型在 [registry.py](egogap/student/registry.py) 的 `MODELS` 注册惰性加载函数，配置中将 `student.model` 改成注册名即可。模型模块实现 `build(settings, grid, pretrained=...)` 和 `encode_prompts(prompts, settings)`。网络的 `features(rgb)` 只做可缓存的冻结计算，`head(features, text)` 输出逐格分数，`forward(rgb, text)` 返回处理后的图像和分数。需要训练视觉主干时可让 `features` 直接返回 RGB，将主干放进可训练部分。加载时会校验权重与模型名是否一致。
+新模型在 [registry.py](egogap/student/registry.py) 的 `MODELS` 注册惰性加载函数，配置中将 `student.model` 改成注册名即可。模型模块实现 `build(settings, grid, pretrained=...)` 和 `encode_prompts(prompts, settings)`。网络的 `features(rgb)` 只做可缓存的冻结计算，`head(features, text)` 输出逐格分数，`forward(rgb, text)` 返回处理后的图像和分数。启用末端投影时，Student 和训练阶段一样通过 `features` 和 `head` 取原始分数，再由[公共预处理](egogap/student/preprocessing.py)合并投影。自定义网络无需接受掩码参数。需要训练视觉主干时可让 `features` 直接返回 RGB，将主干放进可训练部分。加载时会校验权重与模型名是否一致。
 
 在仓库根目录执行 `python -m unittest discover -s tests -v` 可运行 CPU 测试。安装 Student 依赖后会同时验证训练和推理。

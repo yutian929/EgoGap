@@ -2,6 +2,10 @@
 
 import math
 
+import numpy as np
+
+from ..end_effector import end_effector_cells
+
 # The prompt requires a single No/Yes token. This order also defines probabilities.npy.
 ANSWERS = ("No", "Yes")
 
@@ -50,3 +54,26 @@ def extract(output, letter_ids, config):
         num_cached_tokens=getattr(output, "num_cached_tokens", None),
     )
     return result
+
+
+def frame_labels(index, answers, grid, settings, end_effector_mask=None):
+    """Keep unmodified probabilities and record which cells became positive labels."""
+    records = [{"frame": index, **grid.cell(k), **answer} for k, answer in enumerate(answers)]
+    scores = np.array([r["score"] for r in records], dtype=np.float32).reshape(grid.shape)
+    raw, cells = scores, None
+    if settings.enabled:
+        cells = end_effector_cells(end_effector_mask, grid.shape, margin_px=settings.margin_px)
+        scores = np.where(cells, 1.0, raw)
+        for k in np.flatnonzero(cells):
+            record = records[k]
+            record.update(
+                end_effector=True,
+                raw_score=record["score"],
+                raw_valid=record["valid"],
+                raw_error=record["error"],
+                score=1.0,
+                valid=True,
+                error=None,
+            )
+    valid = np.isfinite(scores)
+    return records, raw, scores, valid, cells

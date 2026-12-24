@@ -9,19 +9,19 @@ import numpy as np
 from test_student import TeacherFixtures
 
 from egogap import (
-    EgoGap,
     Result,
     Student,
+    Teacher,
     apply_end_effector,
     end_effector_cells,
     load_config,
     resume,
 )
 from egogap.end_effector import render_teacher
-from egogap.session import signature
 from egogap.student.data import Episode
+from egogap.teacher.session import signature
 from egogap.writer import read_json
-from examples.robotwin_end_effector import end_effector_ids, load_mask, visible_mask
+from experiments.robotwin.end_effector import end_effector_ids, load_mask, visible_mask
 
 
 class EndEffectorTests(TeacherFixtures):
@@ -114,7 +114,7 @@ class EndEffectorTests(TeacherFixtures):
         self.cfg.visualization.enabled = True
         self.cfg.visualization.save_query_examples = True
         self.cfg.visualization.export_video = False
-        with EgoGap(config=self.cfg) as teacher:
+        with Teacher(config=self.cfg) as teacher:
             with self.assertRaisesRegex(ValueError, "end_effector_mask"):
                 teacher.annotate(self.rgb, "Pick", fps=25)
             result = teacher.annotate(
@@ -165,7 +165,7 @@ class EndEffectorTests(TeacherFixtures):
         ids = [1, 4]
         self.cfg.end_effector.preprocessing = "grid"
         self.cfg.output.save_probabilities = False
-        with EgoGap(config=self.cfg) as teacher:
+        with Teacher(config=self.cfg) as teacher:
             result = teacher.annotate(
                 self.rgb, "Pick", fps=25, target_frames=ids, end_effector_mask=self.mask
             )
@@ -184,7 +184,7 @@ class EndEffectorTests(TeacherFixtures):
         )
         self.cfg.end_effector.preprocessing = "none"
         self.assertFalse(result.render_rgb(config=self.cfg).any())
-        with EgoGap(config=self.cfg) as teacher:
+        with Teacher(config=self.cfg) as teacher:
             plain = teacher.annotate(self.rgb, "Pick", fps=25, target_frames=ids)
             self.assertIsNone(plain.end_effector_cells)
             self.assertFalse((plain.path / "end_effector_mask.npy").exists())

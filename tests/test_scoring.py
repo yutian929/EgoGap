@@ -4,8 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from egogap.config import load_config
-from egogap.scoring import ANSWERS, extract, score_letter_probs
 from egogap.teacher import HindsightTeacher
+from egogap.teacher.scoring import ANSWERS, extract, score_letter_probs
 
 
 class TestScoring(unittest.TestCase):

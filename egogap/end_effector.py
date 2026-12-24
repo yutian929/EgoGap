@@ -1,7 +1,27 @@
 """Project a visible end-effector silhouette onto the existing relevance grid."""
 
+from pathlib import Path
+
 import numpy as np
 from PIL import Image, ImageFilter
+
+
+def load_mask(path, *, parts=None):
+    """Read a boolean NPY or combine time-aligned parts from an envelope archive."""
+    path = Path(path)
+    if path.suffix == ".npy":
+        return np.load(path, mmap_mode="r", allow_pickle=False)
+    with np.load(path, allow_pickle=False) as data:
+        masks = data["envelope"]
+        if (
+            masks.dtype != np.bool_
+            or masks.ndim != 4
+            or masks.shape[1] < 1
+            or (parts is not None and masks.shape[1] != parts)
+            or not np.array_equal(data["t"], np.arange(len(masks)))
+        ):
+            raise ValueError("Expected dense boolean envelope [T,parts,H,W] in frame order")
+        return masks.any(axis=1)
 
 
 def check_mask(mask, shape):

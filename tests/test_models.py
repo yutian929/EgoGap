@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 import numpy as np
 import yaml
 
-from egogap import Config, EgoGap, load_config
-from egogap.session import initialize, verify_resume
+from egogap import Config, Teacher, load_config
 from egogap.teacher import HindsightTeacher, model_info
+from egogap.teacher.session import initialize, verify_resume
 from egogap.video import Video, sha256
 from egogap.writer import write_json
 
@@ -23,6 +23,24 @@ class TestModels(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.enterContext(patch.dict(os.environ, EGOGAP_TEACHER_MODEL=""))
         self.enterContext(patch("egogap.config.sys.prefix", str(self.root)))
+
+    def test_public_roles_and_backward_compatibility(self):
+        from egogap import EgoGap, Student
+        from egogap.student import Student as StudentAPI
+        from egogap.teacher import Teacher as TeacherAPI
+
+        self.assertIs(Teacher, TeacherAPI)
+        self.assertIs(Student, StudentAPI)
+        self.assertIs(EgoGap, Teacher)
+        with patch.dict(os.environ, EGOGAP_STUDENT_MODEL="not_installed"):
+            with EgoGap(gpu=0) as teacher:
+                self.assertEqual(teacher.config.gpu, "0")
+            with self.assertRaisesRegex(ValueError, "student.model"):
+                load_config()
+        with self.assertRaisesRegex(ValueError, "extra_forbidden"):
+            Teacher(config={"studnet": {}})
+        with self.assertRaises(ValueError):
+            Teacher(config={"end_effector": {"preprocessing": "unknown"}})
 
     def test_separate_teacher_student_config(self):
         cfg = load_config({"teacher": {"model": "qwen8b"}, "student": {"model": "evp"}})
@@ -100,15 +118,15 @@ class TestModels(unittest.TestCase):
                 self.assertEqual(cfg.teacher.model_path, installed)
                 self.assertEqual(cfg.teacher.gpu_memory_utilization, 0.8)
                 self.assertEqual(load_config(cfg.save(self.root / f"{key}-saved.yaml")), cfg)
-                with EgoGap(model=key) as teacher:
+                with Teacher(model=key) as teacher:
                     self.assertEqual(teacher.config, cfg.teacher)
-        with EgoGap(model=self.root / "rynn9b") as teacher:
+        with Teacher(model=self.root / "rynn9b") as teacher:
             self.assertEqual(teacher.config.model_path, self.root / "rynn9b")
 
     def test_default_teacher_is_rynnbrain(self):
         example = Path(__file__).resolve().parents[1] / "examples/robotwin.yaml"
         for config in (None, example):
-            with self.subTest(config=config), EgoGap(config=config) as teacher:
+            with self.subTest(config=config), Teacher(config=config) as teacher:
                 self.assertEqual(teacher.config.model_path.name, "RynnBrain1.1-9B")
                 self.assertEqual(teacher.config.gpu_memory_utilization, 0.8)
         with patch.dict(os.environ, EGOGAP_TEACHER_MODEL="qwen8b"):
@@ -119,13 +137,13 @@ class TestModels(unittest.TestCase):
             self.assertEqual(load_config().teacher.model_path.name, "RynnBrain1.1-9B")
             cfg = load_config({"teacher": {"model": "qwen8b"}})
             self.assertEqual(cfg.teacher.model_path.name, "Qwen3-VL-8B-Instruct")
-            with EgoGap(config=cfg, model="qwen32b") as teacher:
+            with Teacher(config=cfg, model="qwen32b") as teacher:
                 self.assertEqual(teacher.config.model_path.name, "Qwen3-VL-32B-Instruct")
                 self.assertEqual(teacher.config.gpu_memory_utilization, 0.8)
             cfg.teacher.model = "qwen32b"
             self.assertEqual(cfg.teacher.gpu_memory_utilization, 0.8)
             cfg.teacher.gpu_memory_utilization = 0.81
-            with EgoGap(config=cfg, model="rynn9b") as teacher:
+            with Teacher(config=cfg, model="rynn9b") as teacher:
                 self.assertEqual(teacher.config.gpu_memory_utilization, 0.81)
             for invalid in (0, 1.1, True, "bad", {"rynn9b": 0.8}, {"unknown": 0.5}):
                 with self.assertRaises(ValueError):
@@ -135,7 +153,7 @@ class TestModels(unittest.TestCase):
         example = Path(__file__).resolve().parents[1] / "examples/robotwin.yaml"
         cfg = load_config(example, {"teacher": {"gpu_memory_utilization": 0.52}})
         for key in ("qwen8b", "qwen32b", "rynn9b"):
-            with self.subTest(model=key), EgoGap(model=key, config=cfg) as teacher:
+            with self.subTest(model=key), Teacher(model=key, config=cfg) as teacher:
                 self.assertEqual(teacher.config.gpu_memory_utilization, 0.52)
                 self.assertEqual(teacher.config.context.sampling, "three_signal")
                 self.assertEqual(teacher.config.context.num_frames, 8)

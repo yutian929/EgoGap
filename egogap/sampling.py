@@ -31,6 +31,9 @@ class MotionSettings:
     hand_floor: float = 0.001
 
 
+_DEFAULT_MOTION = MotionSettings()
+
+
 def motion_signals(pose, hand):
     """Pose in metres + unit quaternion. Hand channels on a common [0,1] scale."""
     pose = np.asarray(pose, dtype=float)
@@ -117,7 +120,7 @@ def pelt(cost: ModalCost, penalty: float, minimum: int):
     return cuts[::-1]
 
 
-def importance(arms: Trajectory, cfg=MotionSettings(), *, frame_count=None):
+def importance(arms: Trajectory, cfg=_DEFAULT_MOTION, *, frame_count=None):
     """Build one importance curve. Each arm contributes [xyz, angle, hand].
 
     Input is a mapping from arm name to (pose[T,7], hand[T] or hand[T,D]).
@@ -257,7 +260,7 @@ def select_weighted(weights, n):
     return [0, *reversed(path)]
 
 
-def select_frames(arms, n, *, settings=MotionSettings(), frame_count=None):
+def select_frames(arms, n, *, settings=_DEFAULT_MOTION, frame_count=None):
     """Select from all synchronized samples, including both endpoints."""
     info = importance(arms, settings, frame_count=frame_count)
     return select_weighted(info["weights"], n)

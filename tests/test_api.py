@@ -16,10 +16,10 @@ from PIL import Image
 from test_pipeline import FakeTeacher
 
 import egogap
-from egogap import EgoGap, Result, load_config, resume
+from egogap import Result, Teacher, load_config, resume
+from egogap.teacher.worker import run_worker
 from egogap.video import Video
 from egogap.visualization.video import mp4
-from egogap.worker import run_worker
 from egogap.writer import read_json, write_json
 
 
@@ -56,12 +56,12 @@ class TestAPI(unittest.TestCase):
         )
         self.frames = np.zeros((5, 96, 128, 3), np.uint8)
         self.frames[:, :, :, 0] = np.arange(5)[:, None, None] * 45
-        self.enterContext(patch("egogap.parallel.gpu_memory", return_value={}))
+        self.enterContext(patch("egogap.teacher.parallel.gpu_memory", return_value={}))
 
     def test_partial_config_and_api_overrides(self):
         with (
             patch.dict(os.environ, EGOGAP_TEACHER_MODEL="/unused"),
-            EgoGap(config=self.config, gpu=0, grid=(8, 6)) as teacher,
+            Teacher(config=self.config, gpu=0, grid=(8, 6)) as teacher,
         ):
             cfg = teacher.config
             self.assertEqual(cfg.model_path, self.root)
@@ -74,7 +74,7 @@ class TestAPI(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_config({"teacher": {"grid": {"columns": 3}}})
         with self.assertRaises(ValueError):
-            EgoGap(config={"teacher": {"grid": {"rows": 0}}})
+            Teacher(config={"teacher": {"grid": {"rows": 0}}})
 
     def test_config_round_trip_and_independent_instances(self):
         self.assertEqual(egogap.load_config().teacher.grid.cols, 16)
@@ -85,17 +85,17 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(egogap.load_config(path), cfg)
         with self.assertRaises(FileExistsError):
             cfg.save(path)
-        with egogap.EgoGap(config=cfg, gpu=0) as teacher:
+        with egogap.Teacher(config=cfg, gpu=0) as teacher:
             cfg.teacher.grid.box.width = 4
             self.assertEqual(teacher.config.grid.box.width, 3)
             self.assertEqual(teacher.config.gpu, "0")
             self.assertEqual(cfg.teacher.gpu, "2")
             self.assertEqual(teacher.config.scoring.min_probability_mass, 0.95)
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_arrays_sparse_save_visualize_and_resume(self, submit):
         original_handlers = list(logging.getLogger().handlers)
-        with EgoGap(config=self.config, gpu="0,1") as teacher:
+        with Teacher(config=self.config, gpu="0,1") as teacher:
             result = teacher.annotate(self.frames, "Pick up.", fps=25, target_frames=[1, 3])
             self.assertEqual(teacher.config.annotation.stride, 1)
             self.assertEqual(result.relevance.shape, (2, 3, 4))
@@ -125,9 +125,9 @@ class TestAPI(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             resume(saved)
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_auto_width_is_per_run_and_visualization_is_opt_in(self, submit):
-        with EgoGap(model=self.root, grid=(4, 3)) as teacher:
+        with Teacher(model=self.root, grid=(4, 3)) as teacher:
             for w, expected in [(80, 2), (128, 3)]:
                 frames = np.zeros((1, 3 * w // 4, w, 3), dtype=np.uint8)
                 run = self.root / str(w)
@@ -138,26 +138,26 @@ class TestAPI(unittest.TestCase):
                 self.assertFalse((run / "frames/000000/rgb.jpg").exists())
             self.assertIsNone(teacher.config.grid.box.width)
         cfg = {"visualization": {"enabled": True}}
-        with EgoGap(config=cfg, model=self.root, grid=(4, 3)) as teacher:
+        with Teacher(config=cfg, model=self.root, grid=(4, 3)) as teacher:
             run = self.root / "rendered"
             teacher.annotate(self.frames[:1], "Pick up.", fps=20, output=run)
             self.assertTrue((run / "visualization/report.html").is_file())
             self.assertTrue((run / "visualization/overlay.mp4").is_file())
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_video_path_and_output_collision(self, submit):
         video = self.root / "demo.mp4"
         with mp4(video, (128, 96), 20) as encode:
             for frame in self.frames:
                 encode(Image.fromarray(frame))
         run = self.root / "video"
-        with egogap.EgoGap(config=self.config, grid=(8, 6)) as teacher:
+        with egogap.Teacher(config=self.config, grid=(8, 6)) as teacher:
             result = teacher.annotate(video, "Pick up.", target_frames=[0, 4], output=run)
         np.testing.assert_array_equal(result.frame_indices, [0, 4])
         np.testing.assert_allclose(result.timestamps, [0.0, 0.2])
         self.assertEqual(Result(run).relevance.shape, (2, 6, 8))
         self.assertFalse((run / "input.npy").exists())
-        with EgoGap(config=self.config) as teacher, self.assertRaises(FileExistsError):
+        with Teacher(config=self.config) as teacher, self.assertRaises(FileExistsError):
             teacher.annotate(video, "Pick up.", output=run)
         self.assertEqual(submit.call_count, 1)
 
@@ -187,8 +187,8 @@ class TestAPI(unittest.TestCase):
         pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
         output = self.root / "invalid"
         with (
-            EgoGap(config=self.three_signal()) as teacher,
-            patch("egogap.parallel.WorkerPool.submit") as submit,
+            Teacher(config=self.three_signal()) as teacher,
+            patch("egogap.teacher.parallel.WorkerPool.submit") as submit,
         ):
             for trajectory, error in [
                 (None, "requires trajectory"),
@@ -206,12 +206,12 @@ class TestAPI(unittest.TestCase):
                 self.assertFalse(output.exists())
             submit.assert_not_called()
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_three_signal_episode_isolation_and_resume(self, submit):
         cfg = self.three_signal()
         pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
         run = self.root / "one"
-        with EgoGap(config=cfg) as teacher:
+        with Teacher(config=cfg) as teacher:
             for at in (1, 3):
                 hand = (np.arange(5) >= at).astype(float)
                 traj = {"arm": (pose, np.column_stack((hand, 1 - hand)))}
@@ -243,7 +243,7 @@ class TestAPI(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             resume(run)
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_three_signal_mp4_and_pil(self, submit):
         pose = np.tile([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], (5, 1))
         trajectory = {"arm": (pose, np.array([1.0, 0.0, 0.0, 0.0, 0.0]))}
@@ -252,7 +252,7 @@ class TestAPI(unittest.TestCase):
         with mp4(path, (128, 96), 20) as encode:
             for im in images:
                 encode(im)
-        with EgoGap(config=self.three_signal()) as teacher:
+        with Teacher(config=self.three_signal()) as teacher:
             with patch.object(Video, "inspect", wraps=Video.inspect) as inspect:
                 video = teacher.annotate(
                     path, "Move", trajectory=trajectory, target_frames=[3], output=self.root / "mp4"
@@ -270,11 +270,11 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(pil.context_indices, video.context_indices)
         self.assertEqual(submit.call_count, 2)
 
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_per_call_frame_lists_override_sampling_and_stride(self, submit):
         cfg = self.three_signal()
         cfg.teacher.annotation.stride = 2
-        with EgoGap(config=cfg) as teacher:
+        with Teacher(config=cfg) as teacher:
             result = teacher.annotate(
                 self.frames,
                 "Pick up.",
@@ -311,12 +311,11 @@ class TestAPI(unittest.TestCase):
         )
 
     @unittest.skipUnless(find_spec("h5py"), "optional RoboTwin dependency")
-    @patch("egogap.parallel.WorkerPool.submit", side_effect=fake_submit)
+    @patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=fake_submit)
     def test_robotwin_switch_sampling_in_yaml(self, submit):
         import h5py
 
-        from examples.robotwin import episode_inputs
-        from examples.robotwin_sampling import prepare_context
+        from experiments.robotwin.data import episode_inputs, prepare_context
 
         episode = self.root / "data/episode0.hdf5"
         episode.parent.mkdir()
@@ -324,7 +323,7 @@ class TestAPI(unittest.TestCase):
         write_json(self.root / "instructions/episode0.json", {"seen": ["Lift"]})
         with h5py.File(episode, "w") as f:
             f["observation/head_camera/rgb"] = self.frames
-        self.enterContext(patch("examples.robotwin_sampling.episode_fps", return_value=30))
+        self.enterContext(patch("experiments.robotwin.data.episode_fps", return_value=30))
 
         def read(context):
             return episode_inputs(context, root=self.root, index=0, fps=30)
@@ -342,9 +341,9 @@ class TestAPI(unittest.TestCase):
                     for arm in ("left", "right"):
                         f[f"endpose/{arm}_endpose"] = pose
                         f[f"endpose/{arm}_gripper"] = [0, 1, 1, 1, 1]
-            _, ids, _ = prepare_context(self.root, 0, config=path)
+            _, ids = prepare_context(self.root, 0, cfg.teacher.context)
             self.assertEqual(ids, [0, 2, 4] if method == "uniform" else [0, 1, 4])
-            with EgoGap(config=path) as teacher:
+            with Teacher(config=path) as teacher:
                 inputs = read(teacher.config.context)
                 self.assertEqual("trajectory" in inputs, method == "three_signal")
                 result = teacher.annotate(**inputs, target_frames=[3], output=self.root / method)
@@ -357,7 +356,7 @@ class TestAPI(unittest.TestCase):
         bootstrap = """
 import socket, sys
 from functools import partial
-from egogap import worker
+from egogap.teacher import worker
 sys.path.insert(0, sys.argv[2])
 from test_pipeline import FakeTeacher
 class Once(FakeTeacher):
@@ -378,10 +377,10 @@ with socket.socket(fileno=int(sys.argv[1])) as sock:
             )
 
         with (
-            patch("egogap.session.environment", return_value={}),
-            patch("egogap.parallel.find_spec", return_value=True),
-            patch("egogap.parallel.subprocess.Popen", side_effect=launch) as start,
-            EgoGap(config=self.config) as teacher,
+            patch("egogap.teacher.session.environment", return_value={}),
+            patch("egogap.teacher.parallel.find_spec", return_value=True),
+            patch("egogap.teacher.parallel.subprocess.Popen", side_effect=launch) as start,
+            Teacher(config=self.config) as teacher,
         ):
             first = teacher.annotate(self.frames, "First", fps=30, output=self.root / "first")
             second = teacher.annotate(

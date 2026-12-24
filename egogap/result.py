@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import Config, EndEffector, load_config
+from .config import EndEffector, RunConfig, load_teacher_config
 from .end_effector import check_mask, end_effector_cells, render_teacher
 from .video import Video, sha256
 from .writer import read_json
@@ -52,9 +52,9 @@ class Result:
         hw = (video.height, video.width)
         settings = EndEffector()
         if config is not None:
-            settings = load_config(config).end_effector
+            settings = load_teacher_config(config).end_effector
         elif self.end_effector_cells is not None:
-            settings = Config.from_run(self.path).end_effector
+            settings = RunConfig.from_run(self.path).end_effector
         cells = None
         if settings.enabled:
             if end_effector_mask is not None:

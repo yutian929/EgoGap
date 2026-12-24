@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from PIL import Image
 
-from ..config import load_config
+from ..config import load_student_config
 from ..end_effector import end_effector_cells, torch_mask
 from .data import episodes
 from .registry import MODELS
@@ -31,7 +31,7 @@ class Student:
     def __init__(self, model=None, *, config=None, device=None, checkpoint=None):
         overrides = {"model": model, "device": device, "checkpoint": checkpoint}
         options = {k: v for k, v in overrides.items() if v is not None}
-        cfg = load_config(config, {"student": options})
+        cfg = load_student_config(config, options)
         self._cfg = cfg.student
         self._end_effector = cfg.end_effector
         settings = self._cfg
@@ -201,6 +201,8 @@ class Student:
         if not len(x) or min(x.shape[-2:]) < 2:
             raise ValueError("Provide at least one RGB image with both dimensions >= 2")
         if self._end_effector.enabled:
+            from .preprocessing import preprocess
+
             shape = x.shape[-2:] if single else (len(x), *x.shape[-2:])
             keep = torch_mask(end_effector_mask, shape).reshape(len(x), *x.shape[-2:])
         self._encode([instruction.strip()])
@@ -219,9 +221,14 @@ class Student:
                         self.grid,
                         margin_px=self._end_effector.margin_px,
                     )
-                    image, mask = self._net(
+                    # The same features/head contract is used for fitting. Projection
+                    # and rendering do not require backend-specific forward kwargs.
+                    raw_scores = self._net.head(self._net.features(batch), text)
+                    image, mask = preprocess(
                         batch,
-                        text,
+                        raw_scores,
+                        preprocessing=self._cfg.preprocessing,
+                        sigma=self._cfg.sigma,
                         end_effector_cells=cells,
                         end_effector_preprocessing=self._end_effector.preprocessing,
                     )

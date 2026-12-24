@@ -5,15 +5,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from weakref import finalize
 
-from .config import Config, load_config
+from ..config import RunConfig, load_teacher_config
+from ..result import Result
+from ..sampling import Trajectory, sample_context
+from ..video import Video
 from .parallel import WorkerPool
 from .pipeline import execute
-from .result import Result
-from .sampling import Trajectory, sample_context
-from .video import Video
 
 
-class EgoGap:
+class Teacher:
     """Annotate sequential demonstrations. Use as a context manager to release GPU workers."""
 
     def __init__(self, model=None, *, gpu=None, grid=None, config=None):
@@ -22,7 +22,7 @@ class EgoGap:
             cols, rows = grid
             options["grid"] = {"cols": cols, "rows": rows}
         overrides = {k: v for k, v in options.items() if v is not None}
-        self._cfg = load_config(config, {"teacher": overrides})
+        self._cfg = load_teacher_config(config, overrides)
         self._pool = WorkerPool()
         finalize(self, self._pool.close)
 
@@ -126,7 +126,7 @@ class EgoGap:
 def resume(directory, *, gpu=None):
     """Resume using the saved configuration, optionally changing GPU IDs."""
     run = Path(directory).expanduser().resolve(strict=True)
-    cfg = Config.from_run(run)
+    cfg = RunConfig.from_run(run)
     if gpu is not None:
         cfg.teacher.gpu = gpu
     execute(run, cfg)

@@ -2,12 +2,15 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from .api import EgoGap, resume
 from .config import Config, load_config
 from .end_effector import apply_end_effector, end_effector_cells
 from .result import Result
 from .sampling import sample_context
 from .student import Student
+from .teacher import Teacher, resume
+
+# Compatibility with the original public API and saved experiment scripts.
+EgoGap = Teacher
 
 try:
     __version__ = version("egogap")
@@ -19,6 +22,7 @@ __all__ = [
     "EgoGap",
     "Result",
     "Student",
+    "Teacher",
     "apply_end_effector",
     "end_effector_cells",
     "load_config",

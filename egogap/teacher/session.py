@@ -1,12 +1,10 @@
-"""Prepare, lock and verify one immutable run specification."""
+"""Prepare and verify one immutable run specification."""
 
-import fcntl
 import hashlib
 import json
 import logging
 import platform
 import subprocess
-from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -14,29 +12,19 @@ from importlib.metadata import PackageNotFoundError, version
 import numpy as np
 import yaml
 
-from .config import PACKAGE
-from .end_effector import check_mask
-from .grid import Grid
-from .teacher import build_messages, model_info, processor_path
-from .video import Video, sha256
-from .visualization.frame import palette, strip_context
-from .writer import atomic_text, read_json, write_json
+from ..config import PACKAGE
+from ..end_effector import check_mask
+from ..grid import Grid
+from ..video import Video, sha256
+from ..visualization.frame import palette, strip_context
+from ..writer import atomic_text, read_json, write_json
+from .model import build_messages, model_info, processor_path
 
 log = logging.getLogger("egogap")
 
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-@contextmanager
-def locked(run):
-    with (run / ".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError(f"Already running: {run}") from None
-        yield lock.fileno()
 
 
 def teacher_snapshot(cfg):

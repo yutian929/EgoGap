@@ -13,13 +13,14 @@ import numpy as np
 from PIL import Image
 
 from egogap.config import Config, load_config
-from egogap.pipeline import execute, summarize
-from egogap.scoring import ANSWERS, score_letter_probs
-from egogap.session import initialize, locked, verify_resume
+from egogap.teacher.checkpoints import assemble, complete
+from egogap.teacher.pipeline import execute, summarize
+from egogap.teacher.scoring import ANSWERS, score_letter_probs
+from egogap.teacher.session import initialize, verify_resume
+from egogap.teacher.worker import run_worker
 from egogap.visualization.report import export
 from egogap.visualization.video import mp4
-from egogap.worker import run_worker
-from egogap.writer import assemble, complete, frame_dir, read_json, write_json
+from egogap.writer import frame_dir, locked, read_json, write_json
 
 
 class FakeTeacher:
@@ -65,7 +66,7 @@ class TestPipeline(unittest.TestCase):
                 }
             }
         )
-        with patch("egogap.session.environment", return_value={}):
+        with patch("egogap.teacher.session.environment", return_value={}):
             self.meta = initialize(self.run, self.cfg, self.src, "Place a cube. </script>")
         self.fp = self.meta["fingerprint"]
 
@@ -160,8 +161,8 @@ class TestPipeline(unittest.TestCase):
             return Mock(poll=Mock(return_value=None))
 
         with (
-            patch("egogap.parallel.WorkerPool.submit", side_effect=start),
-            patch("egogap.parallel.gpu_memory", return_value={}),
+            patch("egogap.teacher.parallel.WorkerPool.submit", side_effect=start),
+            patch("egogap.teacher.parallel.gpu_memory", return_value={}),
         ):
             execute(self.run, self.cfg)
         jobs = read_json(self.run / "jobs.json")
