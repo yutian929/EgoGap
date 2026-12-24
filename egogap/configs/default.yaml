@@ -16,6 +16,7 @@ teacher:
 
 student:                       # 训练从标签读取网格尺寸，推理从权重读取
   model: evp                   # 网络名，在 egogap/student/registry.py 注册
+  preprocessing: dilate        # Dilated Black 保留高分格及周围一圈，其余置黑。soft 使用高斯模糊
   device: auto                 # auto 优先 CUDA，否则用 CPU，也可指定 cpu、cuda:1 或 mps
   checkpoint: null             # 推理填已训练的 .pt 路径，留空时先调用 fit()
   train:

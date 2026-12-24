@@ -24,7 +24,9 @@ def build(settings, grid, *, pretrained):
             "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec"
         ):
             raise ValueError(f"Invalid ImageNet ResNet18 checksum: {weights}")
-    return EVP(grid=grid, backbone=weights, sigma=settings.sigma)
+    return EVP(
+        grid=grid, backbone=weights, sigma=settings.sigma, preprocessing=settings.preprocessing
+    )
 
 
 @torch.no_grad()
@@ -75,10 +77,22 @@ class MaskHead(nn.Module):
         return self.readout(x).squeeze(1).sigmoid()
 
 
-def blend(rgb, mask, sigma=4.0):
-    """BCHW RGB in [0,1] and BHW cell scores. Preserve the input resolution."""
+def _check_shapes(rgb, mask):
     if mask.ndim != 3 or rgb.ndim != 4 or mask.shape[0] != rgb.shape[0] or rgb.shape[1] != 3:
         raise ValueError("Expected RGB [B,3,H,W] and a mask [B,rows,cols]")
+
+
+def dilated_black(rgb, mask):
+    """Keep cells scoring at least 0.5 and their eight neighbors, black out the rest."""
+    _check_shapes(rgb, mask)
+    keep = F.max_pool2d((mask[:, None] >= 0.5).float(), kernel_size=3, stride=1, padding=1)
+    pixels = F.interpolate(keep, size=rgb.shape[-2:], mode="nearest")
+    return rgb * pixels.to(rgb.dtype)
+
+
+def blend(rgb, mask, sigma=4.0):
+    """BCHW RGB in [0,1] and BHW cell scores. Preserve the input resolution."""
+    _check_shapes(rgb, mask)
     if sigma <= 0:
         raise ValueError("sigma must be positive")
     height, width = rgb.shape[-2:]
@@ -95,8 +109,11 @@ def blend(rgb, mask, sigma=4.0):
 
 
 class EVP(nn.Module):
-    def __init__(self, grid, backbone=None, sigma=4.0):
+    def __init__(self, grid, backbone=None, sigma=4.0, *, preprocessing="dilate"):
         super().__init__()
+        if preprocessing not in ("dilate", "soft"):
+            raise ValueError(f"Unknown EVP preprocessing mode: {preprocessing!r}")
+        self.preprocessing = preprocessing
         self.grid = tuple(grid)
         self.sigma = sigma
         net = resnet18(weights=None)
@@ -134,4 +151,6 @@ class EVP(nn.Module):
 
     def forward(self, rgb, text):
         mask = self.head(self.features(rgb), text)
+        if self.preprocessing == "dilate":
+            return dilated_black(rgb, mask), mask
         return blend(rgb, mask, self.sigma), mask

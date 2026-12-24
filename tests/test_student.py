@@ -23,6 +23,7 @@ class TestStudentConfig(unittest.TestCase):
     def test_config_and_validation(self):
         cfg = load_config({"student": {"device": "cpu", "train": {"epochs": 2}}})
         self.assertEqual(cfg.student.model, "evp")
+        self.assertEqual(cfg.student.preprocessing, "dilate")
         self.assertEqual(cfg.student.train.epochs, 2)
         self.assertEqual(cfg.student.train.batch_size, 24)
         with TemporaryDirectory() as tmp:
@@ -30,6 +31,7 @@ class TestStudentConfig(unittest.TestCase):
             self.assertEqual(cfg, load_config(path))
         for change in [
             {"model": "unknown"},
+            {"preprocessing": "unknown"},
             {"device": "cuda:-1"},
             {"train": {"epochs": 0}},
             {"train": {"batch_size": 0}},
@@ -110,6 +112,22 @@ class TestStudent(TeacherFixtures):
         self.path = self.root / "model.pt"
         self.config = {"student": {"device": "cpu", "train": {"epochs": 2, "batch_size": 2}}}
 
+    def test_dilated_black(self):
+        from egogap.student.evp import dilated_black
+
+        torch = self.torch
+        rgb = torch.rand(4, 3, 10, 18)
+        scores = torch.full((4, 5, 6), 0.499)
+        scores[0, 2, 3] = 0.5
+        scores[1, 0, 0] = 0.9
+        scores[3] = 1.0
+        # Each cell covers 2 rows and 3 columns of pixels.
+        expected = torch.zeros_like(rgb)
+        expected[0, :, 2:8, 6:15] = rgb[0, :, 2:8, 6:15]
+        expected[1, :, :4, :6] = rgb[1, :, :4, :6]
+        expected[3] = rgb[3]
+        self.assertTrue(torch.equal(dilated_black(rgb, scores), expected))
+
     def test_distill_and_reload(self):
         from torchvision.models import resnet18
 
@@ -168,7 +186,7 @@ class TestStudent(TeacherFixtures):
                 loaded.predict(self.rgb.astype("float32"))
 
     def test_legacy_formats(self):
-        from egogap.student.evp import EVP
+        from egogap.student.evp import EVP, blend, dilated_black
 
         torch = self.torch
         net = EVP(grid=(3, 4)).eval()
@@ -176,12 +194,18 @@ class TestStudent(TeacherFixtures):
         x = torch.from_numpy(self.rgb[:1]).permute(0, 3, 1, 2).float() / 255
         with torch.no_grad():
             image, mask = net(x, v[None])
+        self.assertTrue(torch.equal(image, dilated_black(x, mask)))
         for text in [{"prompts": {"Pick": v}, "sigma": 4.0}, {"instruction": "Pick", "text": v}]:
             state = {"grid": net.grid, "weights": net.state_dict(), **text}
             torch.save(state, self.path)
             with Student(config={"student": {"checkpoint": self.path}}, device="cpu") as loaded:
                 pred = loaded.predict(x)
                 torch.testing.assert_close(pred.rgb, image)
+                torch.testing.assert_close(pred.relevance, mask)
+            config = {"student": {"preprocessing": "soft"}}
+            with Student(config=config, checkpoint=self.path, device="cpu") as loaded:
+                pred = loaded.predict(x)
+                torch.testing.assert_close(pred.rgb, blend(x, mask))
                 torch.testing.assert_close(pred.relevance, mask)
 
     def test_invalid_data_and_state(self):

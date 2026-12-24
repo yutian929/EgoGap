@@ -102,7 +102,7 @@ with egogap.EgoGap(config=cfg, gpu="0,1") as teacher:
 | 查询框和提交批量 | `teacher.grid.box.width`、`teacher.inference.batch_size` | 随网格自动计算 |
 | 概率检查 | `teacher.scoring.min_probability_mass`、`teacher.scoring.max_retries` | No 与 Yes 的原始概率之和至少 0.95，无效格重试一次 |
 | 额外文件 | `output.save_rgb`、`output.save_probabilities`、`output.save_raw_logprobs` | 只开启归一化概率数组，保留训练、复查和续跑所需的文件 |
-| Student 训练与出图 | `student.train.seed`、`student.train.weight_decay`、`student.sigma` | 随机种子 1222、AdamW 权重衰减 0.01、模糊标准差 4.0，加载权重时沿用保存的标准差 |
+| Student 训练与出图 | `student.train.seed`、`student.train.weight_decay`、`student.sigma` | 随机种子 1222、AdamW 权重衰减 0.01。仅 `soft` 模式使用模糊标准差，默认 4.0，加载权重时沿用保存的值 |
 
 运行目录的 `config.yaml` 保存 Teacher 和导出设置，包含实际模型路径、框宽、查询批量和调度预设。Student 的训练参数和网格保存在 `.pt` 文件中。
 
@@ -258,6 +258,10 @@ with egogap.Student(checkpoint="outputs/student.pt", device="cpu") as student:
     processed = pred.rgb       # uint8 [B, H, W, 3]，与原图同尺寸
 ```
 
+EVP 默认使用 **Dilated Black**（`student.preprocessing: dilate`）。选中得分 ≥ 0.5 的网格，向八个方向扩张一格，再用最近邻插值放大到原图尺寸。选区内保留原始 RGB，其余像素置黑。`pred.relevance` 始终返回扩张前的连续分数。
+
+策略训练和测试应使用相同的预处理配置。在 RoboTwin 中只对头部相机调用 `student.predict()`，腕部图像保持原样。加载旧权重时也使用当前配置。要复现旧版高斯模糊效果，可设置 `student.preprocessing: soft`，无需重新训练 Student。
+
 单张 PIL 图像或 `uint8 [H,W,3]` 数组返回单张 RGB 和二维掩码。策略可直接传 `[0,1]` 浮点 Torch 张量，形状为 `[3,H,W]` 或 `[B,3,H,W]`，输出也为 Student 设备上的张量。一个批次共用一条指令。只有一条缓存指令时可省略指令，遇到新指令才加载 CLIP。加载已有权重无需单独的 ResNet18 文件，也无需启动 Teacher。
 
 ### RoboTwin 命令行示例
@@ -276,7 +280,7 @@ python -m examples.student --config examples/student.yaml train "$RUN/episode0/h
 
 ### 更换 Student 网络
 
-当前实现 [EVP](egogap/student/evp.py) 冻结 ResNet18 的前三组残差层和 CLIP 文本编码器。训练会更新 113,089 个掩码头参数。FiLM 用指令调制多尺度视觉特征，生成软掩码。高分区域保留清晰细节，低分区域更多采用高斯模糊图。
+当前实现 [EVP](egogap/student/evp.py) 冻结 ResNet18 的前三组残差层和 CLIP 文本编码器。训练会更新 113,089 个掩码头参数。FiLM 用指令调制多尺度视觉特征，生成逐格相关度。预处理方式只影响输出的 RGB。
 
 新模型在 [registry.py](egogap/student/registry.py) 的 `MODELS` 注册惰性加载函数，配置中将 `student.model` 改成注册名即可。模型模块实现 `build(settings, grid, pretrained=...)` 和 `encode_prompts(prompts, settings)`。网络的 `features(rgb)` 只做可缓存的冻结计算，`head(features, text)` 输出逐格分数，`forward(rgb, text)` 返回处理后的图像和分数。需要训练视觉主干时可让 `features` 直接返回 RGB，将主干放进可训练部分。加载时会校验权重与模型名是否一致。
 

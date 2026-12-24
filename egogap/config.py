@@ -211,6 +211,7 @@ class StudentTraining(Settings):
 
 class StudentSettings(Settings):
     model: str
+    preprocessing: Literal["dilate", "soft"]
     device: str = Field(pattern=r"^(auto|cpu|cuda(:[0-9]+)?|mps)$")
     checkpoint: LocalPath | None
     train: StudentTraining
