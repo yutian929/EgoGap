@@ -13,6 +13,7 @@ import h5py
 import egogap
 
 from .robotwin import CONFIG, DATA, episode_fps, episode_inputs, read_arms
+from .robotwin_end_effector import MASKS, load_mask
 
 
 def sampling_config(config, n=None, method=None):
@@ -44,6 +45,9 @@ def main():
     parser.add_argument("-n", "--num-frames", type=int)
     parser.add_argument("--sampling", choices=("three_signal", "uniform"))
     parser.add_argument("--gpu")
+    parser.add_argument(
+        "--end-effector-mask", type=Path, help="Boolean [T,H,W] .npy or clean50 .npz"
+    )
     parser.add_argument("--targets", nargs="+", type=int, help="Query frames, default all")
     parser.add_argument("--output", type=Path, help="New output directory for annotation")
     args = parser.parse_args()
@@ -54,6 +58,12 @@ def main():
     else:
         cfg = sampling_config(args.config, args.num_frames, args.sampling)
         inputs = episode_inputs(cfg.teacher.context, args.root, args.episode, index=args.index)
+        if cfg.end_effector.enabled:
+            if args.end_effector_mask is None and args.root.resolve() != DATA.resolve():
+                parser.error("Set --end-effector-mask for your dataset")
+            inputs["end_effector_mask"] = load_mask(
+                args.end_effector_mask or MASKS / f"episode{args.episode}.npz"
+            )
         with egogap.EgoGap(config=cfg, gpu=args.gpu) as teacher:
             result = teacher.annotate(**inputs, target_frames=args.targets, output=args.output)
         fps, ids = inputs["fps"], result.context_indices
@@ -68,6 +78,10 @@ def main():
     print(json.dumps(record))
     if args.output is not None:
         (result.path / "selection.json").write_text(json.dumps(record, indent=2) + "\n")
+        if cfg.end_effector.enabled:
+            import numpy as np
+
+            np.save(result.path / "processed_rgb.npy", result.render_rgb())
 
 
 if __name__ == "__main__":

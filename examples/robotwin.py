@@ -68,11 +68,19 @@ def read_episode(root=DATA, episode=0, camera="head_camera", index=7, fps=None):
 
 
 if __name__ == "__main__":
-    with egogap.EgoGap(config=CONFIG, gpu=0) as teacher:
+    cfg = egogap.load_config(CONFIG)
+    inputs = episode_inputs(cfg.teacher.context, episode=0)
+    if cfg.end_effector.enabled:
+        from .robotwin_end_effector import MASKS, load_mask
+
+        inputs["end_effector_mask"] = load_mask(MASKS / "episode0.npz")
+    with egogap.EgoGap(config=cfg, gpu=0) as teacher:
         result = teacher.annotate(
-            **episode_inputs(teacher.config.context, episode=0),
+            **inputs,
             target_frames=[0, 61, 153],  # Omit to label the entire episode.
             output=ROOT / "outputs/preview/episode0_head_camera",
         )
     print(result.relevance.shape)
+    if cfg.end_effector.enabled:
+        np.save(result.path / "processed_rgb.npy", result.render_rgb())
     print(result.visualize())

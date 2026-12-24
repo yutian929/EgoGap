@@ -2,7 +2,7 @@
 
 在自己的 Python 脚本或 notebook 中导入 `egogap`，传入 RGB 示范和任务指令，得到逐帧空间相关度数组。数据集的下载和读取由调用方负责。
 
-离线 Teacher 从示范生成标签。[Student](#student) 学习这些标签，在线只看当前 RGB 和指令，输出空间相关度和处理后的 RGB。
+离线 Teacher 从示范生成标签。[Student](#student) 学习这些标签，在线用当前 RGB 和指令预测空间相关度。两者都可以[将末端执行器投影标为正例](#末端执行器投影)。
 
 ```python
 import egogap
@@ -216,7 +216,9 @@ result = egogap.resume("outputs/preview/episode0_head_camera", gpu=0)
 |---|---|
 | `result.relevance` | float32 的 [标注帧数, 行数, 列数] 相关度数组，无效格为 NaN |
 | `result.valid_mask` | 同形状的布尔掩码，训练时仅使用有效格 |
-| `result.probabilities` | 默认保存，末维依次为 No 和 Yes，关闭保存时为 None |
+| `result.raw_relevance` | 覆盖前的 Teacher 分数，无效格为 NaN |
+| `result.end_effector_cells` | 与相关度同形状的投影命中格，未启用时为 None |
+| `result.probabilities` | 原始模型概率，末维依次为 No 和 Yes，关闭保存时为 None |
 | `result.frame_indices`、`result.timestamps` | 标注帧的源帧索引和对应的秒数，数组输入的第 i 帧时间为 i / fps |
 | `result.context_indices` | Teacher 观看整段示范时实际使用的源帧号 |
 
@@ -224,7 +226,97 @@ result = egogap.resume("outputs/preview/episode0_head_camera", gpu=0)
 
 标签保存在 `labels/` 下，逐格详情见 `frames/000000/cells.jsonl`。用浏览器打开 `visualization/report.html` 查看热力图。同目录还有 `comparison.mp4` 和 `overlay.mp4`。稀疏帧预览等间隔播放，训练时以帧号和时间戳为准。
 
-Teacher 使用固定的[二元评分提示词](egogap/prompts/rubric.txt)，以温度 0 生成一个回答 token。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则标为无效。有效率只反映概率和格式校验结果。
+Teacher 使用固定的[二元评分提示词](egogap/prompts/rubric.txt)，以温度 0 生成一个回答 token。模型回看整段示范，独立判断当前帧每一格是否需要保持清晰。每格原始得分为归一化的 `P(Yes)`。缺失候选词或二者原始概率之和低于 0.95 时重试一次，仍异常则原始分数为 NaN。下游训练使用最终的 `relevance` 和 `valid_mask`。
+
+## 末端执行器投影
+
+Teacher 和 Student 共用顶层 `end_effector` 配置。默认关闭。[RoboTwin 示例配置](examples/robotwin_end_effector.yaml)已开启。夹爪、灵巧手或工具都可以传入与 Ego RGB 对齐的布尔掩码 `end_effector_mask`。将同一帧中所有需要保留的部件取并集。末端执行器完全不可见时传全 False。
+
+```yaml
+end_effector:
+  preprocessing: dilate
+```
+
+| `end_effector.preprocessing` | 末端执行器标签 | 额外保留的区域 |
+|---|---|---|
+| `none`（默认） | 保持原始分数，无需掩码 | 无 |
+| `grid` | 命中格标为 1 | 只保留命中格 |
+| `dilate` | 命中格标为 1 | 命中格和周围一圈，最多八个邻格 |
+
+例如，320×240 图像分成 16 列、12 行，每格 20×20 像素。投影覆盖一个像素就命中该格。若只命中一个内部格，`grid` 保留这 20×20 像素，`dilate` 保留 60×60 像素。两者都只把一个格子标为 1。可选的 `margin_px` 在映射到网格之前扩展像素掩码，默认 0。
+
+**任务区域单独处理**。Teacher 对原始高分格使用 `dilate`。Student 由 `student.preprocessing` 控制。例如，设任务为 `dilate`、末端为 `grid`，原始分数 ≥ 0.5 的任务格扩一圈，再与命中格取并集。任务本身保留的区域不会被缩小。设任务为 `soft` 时，显式选择的末端格仍保持清晰。旧配置 `enabled: true` 等价于 `preprocessing: inherit`，继续让投影格跟随任务预处理。
+
+**训练标签**。给 `teacher.annotate(..., end_effector_mask=mask)` 传整段 `[T,H,W]` 掩码。命中格的 `result.relevance` 为 1，`valid_mask` 为 True，即使模型原始回答无效也参与训练。`student.fit(result)` 直接读取这些标签。运行目录保存所选帧掩码，`labels/` 另存 `raw_relevance.npy` 和 `end_effector_cells.npy`。调用 `result.render_rgb()` 使用已保存的设置，传 `config=` 可以切换出图模式。
+
+Student 单帧使用 `[H,W]`，批量使用 `[B,H,W]`，支持 NumPy 和 Torch 布尔掩码。启用后缺少同步掩码或尺寸不匹配会报错。关闭时忽略掩码。
+
+### 复用已有标签或权重
+
+在 thunderzhang 的 EgoGap 根目录运行。clean50 的 50 条投影在 `outputs/end_effector_projection/clean50/`，按源帧号与 HDF5 对齐。
+
+```python
+import egogap
+import numpy as np
+from examples.robotwin_end_effector import MASKS, TEACHER, load_mask
+
+cfg = egogap.load_config("examples/robotwin_end_effector.yaml")
+run = TEACHER / "episode1/head_camera"
+mask = load_mask(MASKS / "episode1.npz")  # [T,H,W]，合并左右夹爪
+result = egogap.Result(run)
+teacher_scores = egogap.apply_end_effector(
+    result.raw_relevance, mask[result.frame_indices], cfg.end_effector
+)
+teacher_rgb = result.render_rgb(config=cfg, end_effector_mask=mask)
+rgb = np.load(run / "input.npy", mmap_mode="r")
+with egogap.Student(config=cfg, checkpoint="outputs/robotwin_pi05_elevation_clean50/checkpoints/student.pt") as student:
+    pred = student.predict(rgb[150], end_effector_mask=mask[150])
+    student_scores, student_rgb = pred.relevance, pred.rgb
+```
+
+复用旧结果时，`render_rgb` 按 `result.frame_indices` 取帧，返回 `uint8 [N,H,W,3]`，原文件保持不变。需要用这些标签训练时，可在内存中设置 `result.relevance = teacher_scores` 和 `result.valid_mask = np.isfinite(teacher_scores)`，再把这个 `result` 传给 `student.fit`。
+
+`python -m examples.student --config examples/robotwin_end_effector.yaml --device cpu predict` 在读取标准 clean50 头相机的 `input.npy` 时会匹配对应的投影。其他路径传 `--end-effector-mask` 指定布尔 `.npy` 或对应的 clean50 `.npz`。`examples.robotwin_sampling` 开启此选项并传 `--output` 时会额外导出 `processed_rgb.npy`。
+
+### 仿真与离线投影
+
+在线 RoboTwin 优先用头相机**同一次曝光**的分割 ID。重置场景后按名称重新获取左右掌部和夹指的 ID，排除腕相机与其余臂段。低机位用 `View.capture()` 返回的 `actors`，避免恢复支架后重新曝光。
+
+```python
+from examples.robotwin_end_effector import end_effector_ids, visible_mask
+
+ids = end_effector_ids(sim.robot)  # 每次 reset 后
+actors = head.get_picture("Segmentation")[..., 1]  # 与 head_rgb 对应
+mask = visible_mask(actors, ids)
+pred = student.predict(head_rgb, instruction, end_effector_mask=mask)
+```
+
+这里的默认连杆名适用于 ALOHA-AgileX。灵巧手可传自定义 `link_names`，也可以把任意数量的掌部和指节 ID 直接传给 `visible_mask`。只处理头相机，训练和评测保持一致。
+
+若策略直接使用 EVP 的原始分数，保留任务分数和末端命中格两个输入，避免把 `grid` 也扩张一圈。下例使用同一设备上的 Torch 批量张量。
+
+```python
+from egogap.student.evp import preprocess
+
+ee = cfg.end_effector
+cells = None
+if ee.enabled:
+    cells = egogap.end_effector_cells(mask, scores.shape[-2:], margin_px=ee.margin_px)
+processed_rgb, relevance = preprocess(
+    rgb, scores, preprocessing=cfg.student.preprocessing, sigma=cfg.student.sigma,
+    end_effector_cells=cells, end_effector_preprocessing=ee.preprocessing,
+)
+```
+
+原版 clean50 HDF5 没有逐像素分割。`examples.robotwin_project` 用头相机内外参、末端位姿和 ALOHA-AgileX 的三维网格投影。`projected` 使用指令开度，`load_mask` 默认读取覆盖夹指全行程的 `envelope`，抓住物体时可减少漏保，可能额外保留周围背景和遮挡物。`tcp_camera` 是相机坐标系的抓取中心（米），`tcp_uv` 是像素坐标。第二维依次为左、右。抓取中心出画时，夹指仍可能可见。
+
+重新生成时另需 `h5py`、`scipy`、`numba` 和 `opencv-python-headless`。下例在新目录中验证单条示范。省略 `--episodes` 处理全部 50 条。
+
+```bash
+python -m examples.robotwin_project \
+  --assets outputs/robotwin_pi05_elevation_clean50/sim/assets/embodiments/aloha-agilex \
+  --episodes 1 --output outputs/projection_check
+```
 
 ## Student
 
@@ -258,7 +350,7 @@ with egogap.Student(checkpoint="outputs/student.pt", device="cpu") as student:
     processed = pred.rgb       # uint8 [B, H, W, 3]，与原图同尺寸
 ```
 
-EVP 默认使用 **Dilated Black**（`student.preprocessing: dilate`）。选中得分 ≥ 0.5 的网格，向八个方向扩张一格，再用最近邻插值放大到原图尺寸。选区内保留原始 RGB，其余像素置黑。`pred.relevance` 始终返回扩张前的连续分数。
+EVP 默认使用 **Dilated Black**（`student.preprocessing: dilate`）。选中得分 ≥ 0.5 的任务格，向八个方向扩张一格，再用最近邻插值放大到原图尺寸。选区内保留原始 RGB，其余像素置黑。`grid` 跳过任务格扩张，`none` 返回完整原图并继续预测相关度。`pred.relevance` 返回扩张前的分数，启用末端执行器投影时已经包含命中格的 `1.0`。
 
 策略训练和测试应使用相同的预处理配置。在 RoboTwin 中只对头部相机调用 `student.predict()`，腕部图像保持原样。加载旧权重时也使用当前配置。要复现旧版高斯模糊效果，可设置 `student.preprocessing: soft`，无需重新训练 Student。
 

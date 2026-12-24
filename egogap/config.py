@@ -126,6 +126,38 @@ class Output(Settings):
     save_raw_logprobs: bool = False
 
 
+class EndEffector(Settings):
+    """Label projected cells and control their visibility independently of the task."""
+
+    preprocessing: Literal["none", "grid", "dilate", "inherit"] = "none"
+    margin_px: int = Field(default=0, ge=0, strict=True)
+
+    @property
+    def enabled(self):
+        return self.preprocessing != "none"
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_switch(cls, values):
+        # Older runs folded projected cells into the task before rendering.
+        if not isinstance(values, dict) or "enabled" not in values:
+            return values
+        values = dict(values)
+        enabled = values.pop("enabled")
+        if enabled is not True and enabled is not False:
+            raise ValueError("end_effector.enabled must be a boolean")
+        if not enabled:
+            values["preprocessing"] = "none"
+        elif values.get("preprocessing", "none") == "none":
+            values["preprocessing"] = "inherit"
+        return values
+
+    @field_validator("preprocessing", mode="before")
+    @classmethod
+    def null_disables_projection(cls, mode):
+        return "none" if mode is None else mode
+
+
 class Logging(Settings):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     progress_bar: bool = True
@@ -211,7 +243,7 @@ class StudentTraining(Settings):
 
 class StudentSettings(Settings):
     model: str
-    preprocessing: Literal["dilate", "soft"]
+    preprocessing: Literal["dilate", "soft", "grid", "none"]
     device: str = Field(pattern=r"^(auto|cpu|cuda(:[0-9]+)?|mps)$")
     checkpoint: LocalPath | None
     train: StudentTraining
@@ -232,6 +264,7 @@ class RunConfig(Settings):
     """Saved Teacher runs are independent of Student settings."""
 
     teacher: TeacherSettings
+    end_effector: EndEffector = Field(default_factory=EndEffector)
     visualization: Visualization
     output: Output = Field(default_factory=Output)
     logging: Logging = Field(default_factory=Logging)
@@ -245,6 +278,8 @@ class Config(RunConfig):
         destination = Path(path).expanduser()
         with destination.open("x", encoding="utf-8") as stream:
             values = self.model_dump(mode="json", exclude_defaults=True)
+            # Show the shared option even when saving a config with it disabled.
+            values["end_effector"] = self.end_effector.model_dump(mode="json")
             yaml.safe_dump(values, stream, sort_keys=False)
         return destination
 
@@ -256,6 +291,10 @@ class Config(RunConfig):
 
 def merge(base, changes):
     for key, value in changes.items():
+        if key == "end_effector":
+            # Normalize this layer before merging so later mode overrides win
+            # even when an older YAML file used the boolean switch.
+            value = EndEffector.legacy_switch(value)
         if isinstance(value, dict) and isinstance(base.get(key), dict):
             merge(base[key], value)
         else:

@@ -108,6 +108,7 @@ def query_examples(records):
         {
             max(valid, key=lambda i: records[i]["score"]),
             min(valid, key=lambda i: records[i]["score"]),
-            max(valid, key=lambda i: records[i]["entropy"]),
+            # A deterministic end-effector label may have no model entropy.
+            max(valid, key=lambda i: records[i]["entropy"] or 0.0),
         }
     )

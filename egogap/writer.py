@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .end_effector import end_effector_cells
 from .scoring import ANSWERS
 from .video import sha256
 from .visualization.frame import preview, query_examples
@@ -67,7 +68,9 @@ def complete(run, index, fingerprint, shape):
         return False
 
 
-def save_frame(run, index, rgb, images, answers, grid, cfg, fingerprint, timing):
+def save_frame(
+    run, index, rgb, images, answers, grid, cfg, fingerprint, timing, *, end_effector_mask=None
+):
     start = time.perf_counter()
     directory = frame_dir(run, index)
     tmp = directory.with_name("." + directory.name + ".partial")
@@ -76,6 +79,24 @@ def save_frame(run, index, rgb, images, answers, grid, cfg, fingerprint, timing)
     tmp.mkdir()
     records = [{"frame": index, **grid.cell(k), **answer} for k, answer in enumerate(answers)]
     scores = np.array([r["score"] for r in records], dtype=np.float32).reshape(grid.shape)
+    if cfg.end_effector.enabled:
+        cells = end_effector_cells(
+            end_effector_mask, grid.shape, margin_px=cfg.end_effector.margin_px
+        )
+        np.save(tmp / "end_effector_cells.npy", cells)
+        np.save(tmp / "raw_relevance.npy", scores)
+        scores[cells] = 1.0
+        for k in np.flatnonzero(cells):
+            record = records[k]
+            record.update(
+                end_effector=True,
+                raw_score=record["score"],
+                raw_valid=record["valid"],
+                raw_error=record["error"],
+                score=1.0,
+                valid=True,
+                error=None,
+            )
     valid = np.isfinite(scores)
     ids = np.flatnonzero(valid)
     best = sorted(ids.tolist(), key=lambda k: -records[k]["score"])[:5]
@@ -127,6 +148,7 @@ def assemble(run, ids, cfg, fingerprint):
     out = run / "labels"
     out.mkdir(exist_ok=True)
     stats, scores, masks, probs = [], [], [], []
+    raw_scores, projections = [], []
     shape = (cfg.teacher.grid.rows, cfg.teacher.grid.cols)
     for i in ids:
         d = frame_dir(run, i)
@@ -138,18 +160,39 @@ def assemble(run, ids, cfg, fingerprint):
             raise ValueError(f"Invalid mask at frame {i}")
         scores.append(a)
         masks.append(b)
+        raw = a
+        if cfg.end_effector.enabled:
+            raw = np.load(d / "raw_relevance.npy")
+            cells = np.load(d / "end_effector_cells.npy")
+            if (
+                raw.shape != shape
+                or cells.shape != shape
+                or cells.dtype != np.bool_
+                or not np.array_equal(a, np.where(cells, 1.0, raw), equal_nan=True)
+            ):
+                raise ValueError(f"End-effector label mismatch at frame {i}")
+            raw_scores.append(raw)
+            projections.append(cells)
         if cfg.output.save_probabilities:
             k = len(ANSWERS)
             rows = [json.loads(s) for s in (d / "cells.jsonl").read_text().splitlines()]
             p = np.array(
-                [[x["probs"][c] for c in ANSWERS] if x["valid"] else [np.nan] * k for x in rows],
+                [
+                    [x["probs"][c] for c in ANSWERS]
+                    if x.get("raw_valid", x["valid"])
+                    else [np.nan] * k
+                    for x in rows
+                ],
                 dtype=np.float32,
             ).reshape(*shape, k)
-            if not np.allclose(p[..., ANSWERS.index("Yes")][b], a[b], atol=1e-6):
+            if not np.allclose(p[..., ANSWERS.index("Yes")], raw, atol=1e-6, equal_nan=True):
                 raise ValueError(f"Probability mismatch at frame {i}")
             probs.append(p)
     save_npy(out / "relevance.npy", np.stack(scores))
     save_npy(out / "valid_mask.npy", np.stack(masks))
+    if projections:
+        save_npy(out / "raw_relevance.npy", np.stack(raw_scores))
+        save_npy(out / "end_effector_cells.npy", np.stack(projections))
     save_npy(out / "frame_indices.npy", np.array(ids, dtype=np.int64))
     save_npy(out / "timestamps.npy", np.array([s["timestamp_s"] for s in stats], dtype=np.float64))
     if probs:

@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from ..config import load_config
+from ..end_effector import end_effector_cells, torch_mask
 from .data import episodes
 from .registry import MODELS
 
@@ -30,7 +31,9 @@ class Student:
     def __init__(self, model=None, *, config=None, device=None, checkpoint=None):
         overrides = {"model": model, "device": device, "checkpoint": checkpoint}
         options = {k: v for k, v in overrides.items() if v is not None}
-        self._cfg = load_config(config, {"student": options}).student
+        cfg = load_config(config, {"student": options})
+        self._cfg = cfg.student
+        self._end_effector = cfg.end_effector
         settings = self._cfg
         try:
             import torch
@@ -159,11 +162,13 @@ class Student:
             path.hardlink_to(staged)
         return path
 
-    def predict(self, rgb, instruction=None, *, batch_size=24):
+    def predict(self, rgb, instruction=None, *, batch_size=24, end_effector_mask=None):
         """Predict independent frames, preserving the input's batch dimension.
 
         Accept uint8 NumPy HWC/BHWC, a PIL image or float Torch CHW/BCHW in [0,1].
         Torch outputs stay on the Student device. A single cached instruction is optional.
+        For end-effector preprocessing, pass a boolean [H,W] or [B,H,W] pixel mask.
+        Only projected cells score 1 in the returned grid. Expansion affects RGB only.
         """
         import torch
 
@@ -195,15 +200,33 @@ class Student:
             x = x.unsqueeze(0)
         if not len(x) or min(x.shape[-2:]) < 2:
             raise ValueError("Provide at least one RGB image with both dimensions >= 2")
+        if self._end_effector.enabled:
+            shape = x.shape[-2:] if single else (len(x), *x.shape[-2:])
+            keep = torch_mask(end_effector_mask, shape).reshape(len(x), *x.shape[-2:])
         self._encode([instruction.strip()])
         vector = self._prompts[instruction.strip()]
         images, scores = [], []
         with torch.no_grad():
-            for batch in x.split(batch_size):
+            for i, batch in enumerate(x.split(batch_size)):
                 batch = batch.to(self._device, dtype=torch.float32)
                 if numpy_input:
                     batch = batch / 255
-                image, mask = self._net(batch, vector.expand(len(batch), -1))
+                text = vector.expand(len(batch), -1)
+                if self._end_effector.enabled:
+                    start = i * batch_size
+                    cells = end_effector_cells(
+                        keep[start : start + len(batch)].to(self._device),
+                        self.grid,
+                        margin_px=self._end_effector.margin_px,
+                    )
+                    image, mask = self._net(
+                        batch,
+                        text,
+                        end_effector_cells=cells,
+                        end_effector_preprocessing=self._end_effector.preprocessing,
+                    )
+                else:
+                    image, mask = self._net(batch, text)
                 if numpy_input:
                     image = image.movedim(1, -1).mul(255).round().byte().cpu()
                     mask = mask.cpu()

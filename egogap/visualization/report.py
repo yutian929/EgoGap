@@ -47,8 +47,9 @@ def compact_cells(rows):
             r["score"],
             list(r["probs"].values()) if r["probs"] else None,
             round(r["abcde_mass"], 6),
-            r["error"],
+            r.get("raw_error", r["error"]),
             r["retries"],
+            r.get("end_effector", False),
         ]
         for r in rows
     ]

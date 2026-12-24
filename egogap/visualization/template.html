@@ -443,8 +443,8 @@
       const frame = F[pos],
         x = (cell % C) * cw,
         y = Math.floor(cell / C) * ch;
-      const [value, probs, mass, err, retries] = frame.cells[cell];
-      el("cell").textContent = nameOf(cell) + "  ·  相关度";
+      const [value, probs, mass, err, retries, endEffector] = frame.cells[cell];
+      el("cell").textContent = nameOf(cell) + (endEffector ? "  ·  末端执行器标签" : "  ·  相关度");
       el("pick").value = String(cell);
       el("value").textContent = fmt(value, 4);
       el("coords").textContent =
@@ -469,6 +469,7 @@
         el("bins").append(row);
       });
       el("debug").textContent =
+        (endEffector ? "上方概率来自原始模型，投影标签为 1。 " : "") +
         "候选词概率总量 " + fmt(mass, 5) + "  ·  重试 " + retries + (err ? "  ·  " + err : "");
       if (loaded === pos) draw(frame, x, y);
     }

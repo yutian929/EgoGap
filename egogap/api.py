@@ -48,6 +48,7 @@ class EgoGap:
         *,
         fps=None,
         trajectory: Trajectory | None = None,
+        end_effector_mask=None,
         context_frames=None,
         target_frames=None,
         output=None,
@@ -61,11 +62,17 @@ class EgoGap:
 
         For automatic three_signal sampling, pass trajectory as a mapping of arm
         names to (pose, hand) pairs aligned to every frame. Only images go to the VLM.
+        When using end-effector labels, supply a bool NumPy [T,H,W] mask for all source
+        frames. Every intersected cell becomes a valid label of 1 before rendering.
         """
         if not isinstance(instruction, str) or not instruction.strip():
             raise ValueError("Provide a nonempty instruction")
         cfg = self._cfg.model_copy(deep=True)
         teacher = cfg.teacher
+        if cfg.end_effector.enabled and end_effector_mask is None:
+            raise ValueError(
+                "End-effector preprocessing requires a synchronized boolean end_effector_mask"
+            )
         is_video = isinstance(frames, (str, os.PathLike))
         if is_video:
             if fps is not None:
@@ -105,6 +112,7 @@ class EgoGap:
                 source,
                 instruction.strip(),
                 pool=self._pool,
+                end_effector_mask=end_effector_mask,
                 context_ids=context_frames,
                 target_ids=target_frames,
             )

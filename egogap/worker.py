@@ -47,6 +47,10 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, tea
     context = np.load(run / "context" / "video.npy"), meta["sampling"]
     jobs = read_json(run / "jobs.json")[shard]
     device, ids = jobs["gpu"], jobs["indices"]
+    if cfg.end_effector.enabled:
+        masks = np.load(run / "end_effector_mask.npy", mmap_mode="r")
+        # Shards and resumed jobs may contain only a subset of the stored targets.
+        mask_rows = {index: row for row, index in enumerate(meta["indices"])}
     state_path = (status_dir or run) / f"worker-{shard}.json"
     state = {"gpu": device, "count": 0, "total": len(ids), "phase": "loading"}
     write_json(state_path, state)
@@ -72,7 +76,18 @@ def run_worker(run, shard, teacher_cls=HindsightTeacher, status_dir=None, *, tea
             "pts": video.pts[i],
             "gpu": device,
         }
-        stats = save_frame(run, i, rgb, images, answers, grid, cfg, meta["fingerprint"], timing)
+        stats = save_frame(
+            run,
+            i,
+            rgb,
+            images,
+            answers,
+            grid,
+            cfg,
+            meta["fingerprint"],
+            timing,
+            end_effector_mask=masks[mask_rows[i]] if cfg.end_effector.enabled else None,
+        )
         state.update(count=state["count"] + 1, last=stats)
         write_json(state_path, state)
         print(

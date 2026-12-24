@@ -8,6 +8,7 @@ from torch import nn
 from torchvision.models import resnet18
 from torchvision.transforms.functional import gaussian_blur
 
+from ..end_effector import visible_cells
 from ..video import sha256
 
 CACHE = Path("cache/student")
@@ -82,15 +83,16 @@ def _check_shapes(rgb, mask):
         raise ValueError("Expected RGB [B,3,H,W] and a mask [B,rows,cols]")
 
 
+def _pixels(cells, rgb):
+    return F.interpolate(cells[:, None].float(), size=rgb.shape[-2:], mode="nearest")
+
+
 def dilated_black(rgb, mask):
     """Keep cells scoring at least 0.5 and their eight neighbors, black out the rest."""
-    _check_shapes(rgb, mask)
-    keep = F.max_pool2d((mask[:, None] >= 0.5).float(), kernel_size=3, stride=1, padding=1)
-    pixels = F.interpolate(keep, size=rgb.shape[-2:], mode="nearest")
-    return rgb * pixels.to(rgb.dtype)
+    return preprocess(rgb, mask)[0]
 
 
-def blend(rgb, mask, sigma=4.0):
+def blend(rgb, mask, sigma=4.0, *, keep=None):
     """BCHW RGB in [0,1] and BHW cell scores. Preserve the input resolution."""
     _check_shapes(rgb, mask)
     if sigma <= 0:
@@ -105,13 +107,47 @@ def blend(rgb, mask, sigma=4.0):
     blurred = gaussian_blur(small, 2 * radius + 1, sigma=sigma)
     background = F.interpolate(blurred, (height, width), mode="bilinear", align_corners=False)
     alpha = F.interpolate(mask[:, None], (height, width), mode="bilinear", align_corners=False)
+    if keep is not None:
+        alpha = alpha.masked_fill(_pixels(keep, rgb).bool(), 1.0)
     return torch.lerp(background, rgb, alpha).clamp(0, 1)
+
+
+def preprocess(
+    rgb,
+    scores,
+    *,
+    preprocessing="dilate",
+    sigma=4.0,
+    end_effector_cells=None,
+    end_effector_preprocessing="inherit",
+):
+    """Render raw task scores and return the merged, undilated relevance grid."""
+    _check_shapes(rgb, scores)
+    labels = scores
+    extra = None
+    if end_effector_cells is not None and end_effector_preprocessing != "none":
+        if end_effector_cells.shape != scores.shape or end_effector_cells.dtype != torch.bool:
+            raise ValueError("Expected boolean end_effector_cells matching the score grid")
+        labels = scores.masked_fill(end_effector_cells, 1.0)
+        if end_effector_preprocessing in ("inherit", preprocessing):
+            scores = labels
+        else:
+            # A grid-only projection must never enter the task's dilation.
+            extra = visible_cells(end_effector_cells, end_effector_preprocessing)
+    if preprocessing == "none":
+        return rgb, labels
+    if preprocessing == "soft":
+        return blend(rgb, scores, sigma, keep=extra), labels
+    keep = visible_cells(scores >= 0.5, preprocessing)
+    if extra is not None:
+        keep |= extra
+    return rgb * _pixels(keep, rgb).to(rgb.dtype), labels
 
 
 class EVP(nn.Module):
     def __init__(self, grid, backbone=None, sigma=4.0, *, preprocessing="dilate"):
         super().__init__()
-        if preprocessing not in ("dilate", "soft"):
+        if preprocessing not in ("dilate", "soft", "grid", "none"):
             raise ValueError(f"Unknown EVP preprocessing mode: {preprocessing!r}")
         self.preprocessing = preprocessing
         self.grid = tuple(grid)
@@ -149,8 +185,12 @@ class EVP(nn.Module):
             maps.append(F.adaptive_avg_pool2d(x, self.grid))
         return torch.cat(maps, dim=1)
 
-    def forward(self, rgb, text):
-        mask = self.head(self.features(rgb), text)
-        if self.preprocessing == "dilate":
-            return dilated_black(rgb, mask), mask
-        return blend(rgb, mask, self.sigma), mask
+    def forward(self, rgb, text, *, end_effector_cells=None, end_effector_preprocessing="inherit"):
+        return preprocess(
+            rgb,
+            self.head(self.features(rgb), text),
+            preprocessing=self.preprocessing,
+            sigma=self.sigma,
+            end_effector_cells=end_effector_cells,
+            end_effector_preprocessing=end_effector_preprocessing,
+        )

@@ -16,7 +16,7 @@ teacher:
 
 student:                       # 训练从标签读取网格尺寸，推理从权重读取
   model: evp                   # 网络名，在 egogap/student/registry.py 注册
-  preprocessing: dilate        # Dilated Black 保留高分格及周围一圈，其余置黑。soft 使用高斯模糊
+  preprocessing: dilate        # dilate 扩一圈，grid 只保留高分格，soft 模糊背景，none 返回原图
   device: auto                 # auto 优先 CUDA，否则用 CPU，也可指定 cpu、cuda:1 或 mps
   checkpoint: null             # 推理填已训练的 .pt 路径，留空时先调用 fit()
   train:
@@ -24,6 +24,10 @@ student:                       # 训练从标签读取网格尺寸，推理从�
     batch_size: 24             # 每批训练图像数，推理批量由 predict() 单独指定
     lr: 0.0015                 # AdamW 初始学习率，按轮余弦衰减
     flip: true                 # 同时训练原图和水平翻转图，指令涉及左右时建议关闭
+
+end_effector:                  # 在预处理前，将末端执行器投影覆盖的网格标为 1
+  preprocessing: none          # none 关闭，grid 只保留命中格，dilate 额外保留周围一圈
+  margin_px: 0                 # 映射到网格前向外扩展的像素数，独立于 dilate
 
 visualization:
   enabled: false               # 开启并指定 output 时自动导出预览和报告，也可手动调用 result.visualize()

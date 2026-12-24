@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from egogap import Student
+from egogap import Student, load_config
+
+from .robotwin_end_effector import load_mask, mask_path
 
 
 def main():
@@ -26,6 +28,9 @@ def main():
     predict.add_argument("--frame", type=int, default=0, help="Frame number in input.npy")
     predict.add_argument("--instruction", help="Optional for single-instruction checkpoints")
     predict.add_argument("--checkpoint", type=Path, help="Override student.checkpoint")
+    predict.add_argument(
+        "--end-effector-mask", type=Path, help="Boolean .npy or clean50 episode .npz"
+    )
     predict.add_argument("--output", required=True, type=Path, help="New output directory")
 
     args = parser.parse_args()
@@ -43,8 +48,21 @@ def main():
     else:
         with Image.open(args.source) as image:
             rgb = np.array(image.convert("RGB"))
-    with Student(config=args.config, device=args.device, checkpoint=args.checkpoint) as student:
-        result = student.predict(rgb, args.instruction)
+    cfg = load_config(args.config)
+    mask = None
+    if cfg.end_effector.enabled:
+        path = args.end_effector_mask or mask_path(args.source)
+        if path is None:
+            parser.error("End-effector preprocessing requires --end-effector-mask")
+        mask = load_mask(path)
+        if mask.ndim == 3:
+            if not 0 <= args.frame < len(mask):
+                parser.error("No end-effector mask for the requested source frame")
+            if args.source.suffix.lower() == ".npy" and len(mask) != len(frames):
+                parser.error("Expected one mask per source frame")
+            mask = mask[args.frame]
+    with Student(config=cfg, device=args.device, checkpoint=args.checkpoint) as student:
+        result = student.predict(rgb, args.instruction, end_effector_mask=mask)
     args.output.mkdir(parents=True, exist_ok=False)
     Image.fromarray(result.rgb).save(args.output / "rgb.png")
     np.save(args.output / "relevance.npy", result.relevance)

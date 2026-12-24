@@ -59,7 +59,15 @@ def run_log(run, level):
 
 
 def execute(
-    run, cfg, source=None, instruction=None, *, pool=None, context_ids=None, target_ids=None
+    run,
+    cfg,
+    source=None,
+    instruction=None,
+    *,
+    pool=None,
+    context_ids=None,
+    target_ids=None,
+    end_effector_mask=None,
 ):
     started = time.perf_counter()
     with locked(run) as lock_fd, run_log(run, cfg.logging.level):
@@ -67,7 +75,13 @@ def execute(
         try:
             if source is not None:
                 meta = initialize(
-                    run, cfg, source, instruction, context_ids=context_ids, target_ids=target_ids
+                    run,
+                    cfg,
+                    source,
+                    instruction,
+                    context_ids=context_ids,
+                    target_ids=target_ids,
+                    end_effector_mask=end_effector_mask,
                 )
             else:
                 meta = verify_resume(run, cfg)
