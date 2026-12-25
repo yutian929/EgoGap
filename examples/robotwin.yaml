@@ -8,7 +8,9 @@ teacher:
     rows: 12                # 每帧 192 格，自动使用 2 像素边框
 
 student:
-  model: evp
+  model: evp                 # evp 或 qwen-vl-0.8b
+  # qwen_vl:
+  #   model_dir: cache/student/Qwen3.5-0.8B
   preprocessing: dilate      # 任务区域可选 dilate、grid、soft、none
   # device: cpu
   # train:

@@ -10,11 +10,13 @@ from PIL import Image
 from ..config import load_student_config
 from ..end_effector import load_mask
 from .api import Student
+from .registry import MODELS
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m egogap.student", description=__doc__)
     parser.add_argument("--config", type=Path, help="Optional EgoGap YAML file")
+    parser.add_argument("--model", choices=MODELS, help="Override student.model")
     parser.add_argument("--device", help="Override student.device, e.g. cpu or cuda:0")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -34,8 +36,9 @@ def main(argv=None):
     predict.add_argument("--output", required=True, type=Path, help="New output directory")
 
     args = parser.parse_args(argv)
+    cfg = load_student_config(args.config, {"model": args.model} if args.model else None)
     if args.command == "train":
-        with Student(config=args.config, device=args.device) as student:
+        with Student(config=cfg, device=args.device) as student:
             stats = student.fit(args.runs, validation=args.validation, output=args.output)
         print(json.dumps(stats, indent=2))
         return
@@ -48,7 +51,6 @@ def main(argv=None):
     else:
         with Image.open(args.source) as image:
             rgb = np.array(image.convert("RGB"))
-    cfg = load_student_config(args.config)
     mask = None
     if args.end_effector_mask and not cfg.end_effector.enabled:
         parser.error("Enable end_effector.preprocessing in --config to use --end-effector-mask")

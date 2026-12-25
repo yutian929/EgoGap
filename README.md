@@ -53,6 +53,9 @@ python -m pip install -e .
 # 训练或使用 Student，支持 CPU 或单张 GPU
 python -m pip install -e '.[student]'
 
+# 使用 Qwen 图文 Student 可指定已验证的 Transformers 版本
+python -m pip install -e '.[student]' 'transformers==5.25.1'
+
 # 离线 Teacher 需要 vLLM。两者一起使用可安装 '.[vllm,student]'
 python -m pip install -e '.[vllm]'
 
@@ -64,15 +67,22 @@ python -m pip install -e '.[robotwin,vllm,student]'
 
 ## 选择 Teacher 和 Student
 
-默认 Teacher 为 RynnBrain1.1-9B。在 YAML 里改 `teacher.model` 即可切换模型。采样、网格、评分和输出格式保持一致。
+分别用 `teacher.model` 和 `student.model` 选择两端模型。默认组合是 RynnBrain1.1-9B 和 EVP。切换 Student 可直接复用相同的 Teacher 标注。
 
 ```yaml
 teacher:
   model: rynn9b
 
 student:
-  model: evp
+  model: evp  # 也可选 qwen-vl-0.8b
 ```
+
+| `student.model` | 冻结主干 | 权重要求 |
+|---|---|---|
+| `evp`（默认） | ResNet18 和 CLIP ViT-B/32 文本编码器 | 新训练需要 ResNet18，编码新指令需要 CLIP |
+| `qwen-vl-0.8b` | Qwen3.5-0.8B 多模态模型 | 训练和预测都需要本地 Qwen 基座 |
+
+可用 `Student(model="qwen-vl-0.8b")`、`EGOGAP_STUDENT_MODEL` 或[命令行](#student-命令行)选择 Student。加载权重时选择与训练相同的模型名。
 
 | `teacher.model` | 本地权重目录名 |
 |---|---|
@@ -82,7 +92,7 @@ student:
 
 也可用 `egogap.Teacher(model="rynn9b")` 或环境变量 `EGOGAP_TEACHER_MODEL=rynn9b`。程序优先从当前工作目录查找表中的权重目录，然后查找当前 Python 环境的 `share/egogap/`。也可以直接传本地路径，如 `egogap.Teacher(model="/path/to/RynnBrain1.1-9B")`。模型在第一次标注时加载，切换时新建 `Teacher` 实例并使用新的输出目录。
 
-所有模型共用一个 `teacher.gpu_memory_utilization` 数值，默认 `0.8` 表示每张卡的显存预算为 80%。换模型时预算保持不变。每张 GPU 都要放得下完整模型，多卡按标注帧分工。若大模型在独占的 80 GB 卡上预算不足，可按实际可用显存提高该值。
+所有 Teacher 共用一个 `teacher.gpu_memory_utilization` 数值，默认 `0.8` 表示每张卡的显存预算为 80%。换模型时预算保持不变。每张 GPU 都要放得下完整模型，多卡按标注帧分工。若大模型在独占的 80 GB 卡上预算不足，可按实际可用显存提高该值。
 
 三个模型使用各自的分词器读取 No、Yes 两个候选词的概率。RynnBrain1.1 自动关闭思考模式，使首个生成词直接参与打分。断点续跑会校验本次使用的视觉预处理配置。模型的分数分布可能不同，共用筛选阈值前建议先抽查标注。
 
@@ -368,12 +378,23 @@ python -m experiments.robotwin.project \
 
 ### 从 Teacher 结果训练
 
-[默认配置](egogap/configs/default.yaml)使用 `student.model: evp`，与 Teacher 的 `teacher.model` 独立。训练需要本地的 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认使用 `cache/student/resnet18-f37072fd.pth` 和 `cache/student/clip-vit-base-patch32/`，也可以在 YAML 中设置 `student.evp.backbone` 和 `student.evp.clip_dir`。权重不随源码分发。
+按所选模型准备本地权重。权重不随源码分发。
+
+- **EVP** 使用 ResNet18 ImageNet-1K V1 权重和含 `model.safetensors` 的 CLIP ViT-B/32 目录。默认使用 `cache/student/resnet18-f37072fd.pth` 和 `cache/student/clip-vit-base-patch32/`，可用 `student.evp.backbone` 和 `student.evp.clip_dir` 覆盖。
+- **Qwen-VL 0.8B** 使用 `cache/student/Qwen3.5-0.8B/` 里的配置、处理器、分词器和基座权重，按需加载。可通过下方 YAML 指定其他本地目录。建议使用 CUDA。支持 BF16 的新款 NVIDIA GPU 使用 BF16 基座，CPU 使用 FP32。
+
+```yaml
+student:
+  model: qwen-vl-0.8b
+  qwen_vl:
+    model_dir: cache/student/Qwen3.5-0.8B
+```
 
 ```python
 import egogap
 
 # result 是 teacher.annotate(...) 的返回值，也可以换成标注完成的目录。
+# 用 model="qwen-vl-0.8b" 可切换到图文模型。加载自定义 YAML 时传 config="my.yaml"。
 with egogap.Student() as student:
     metrics = student.fit(result, output="outputs/student.pt")
     print(metrics["selected_epoch"], metrics["history"][-1])
@@ -383,7 +404,7 @@ with egogap.Student() as student:
 
 多条示范可传 `student.fit(train_runs, validation=dev_runs, output="outputs/best.pt")`。两个列表分别放独立的训练和验证示范。训练会按源帧号从 `input.npy` 或原视频取图，使用各条示范自己的指令。所有示范需使用相同的网格。损失为有效格上的均方误差，全无效帧跳过。有验证集时保存验证 MSE 最低的一轮，否则保留最后一轮。训练会将冻结层的特征缓存在主机内存中，开启水平翻转增强会额外缓存一份训练特征。
 
-输出为新的 `.pt` 文件，包含模型名、网格、模糊参数、网络权重、已编码的指令和训练记录。也可以省略 `output`，稍后调用 `student.save(path)`。从已有权重再次调用 `fit()` 会重新初始化优化器和学习率调度器。Teacher 的断点续跑不受 Student 配置影响。
+输出为新的 `.pt` 文件，包含模型名、网格、模糊参数、指令和训练记录。EVP 保存网络权重和已编码的指令向量。Qwen 只保存预测头权重，重新加载时仍需相同的本地基座。也可以省略 `output`，稍后调用 `student.save(path)`。从已有权重再次调用 `fit()` 会重新初始化优化器和学习率调度器。Teacher 的断点续跑不受 Student 配置影响。
 
 ### 单帧和批量推理
 
@@ -396,15 +417,15 @@ with egogap.Student(checkpoint="outputs/student.pt", device="cpu") as student:
     processed = pred.rgb       # uint8 [B, H, W, 3]，与原图同尺寸
 ```
 
-EVP 默认使用 **Dilated Black**（`student.preprocessing: dilate`）。选中得分 ≥ 0.5 的任务格，向八个方向扩张一格，再用最近邻插值放大到原图尺寸。选区内保留原始 RGB，其余像素置黑。`grid` 跳过任务格扩张，`none` 返回完整原图并继续预测相关度。`pred.relevance` 返回扩张前的分数，启用末端执行器投影时已经包含命中格的 `1.0`。
+两种 Student 默认都使用 **Dilated Black**（`student.preprocessing: dilate`）。选中得分 ≥ 0.5 的任务格，向八个方向扩张一格，再用最近邻插值放大到原图尺寸。选区内保留原始 RGB，其余像素置黑。`grid` 跳过任务格扩张，`none` 返回完整原图并继续预测相关度。`pred.relevance` 返回扩张前的分数，启用末端执行器投影时已经包含命中格的 `1.0`。
 
 策略训练和测试应使用相同的预处理配置。在 RoboTwin 中只对头部相机调用 `student.predict()`，腕部图像保持原样。加载旧权重时也使用当前配置。要复现旧版高斯模糊效果，可设置 `student.preprocessing: soft`，无需重新训练 Student。
 
-单张 PIL 图像或 `uint8 [H,W,3]` 数组返回单张 RGB 和二维掩码。策略可直接传 `[0,1]` 浮点 Torch 张量，形状为 `[3,H,W]` 或 `[B,3,H,W]`，输出也为 Student 设备上的张量。一个批次共用一条指令。只有一条缓存指令时可省略指令，遇到新指令才加载 CLIP。加载已有权重无需单独的 ResNet18 文件，也无需启动 Teacher。
+单张 PIL 图像或 `uint8 [H,W,3]` 数组返回单张 RGB 和二维掩码。策略可直接传 `[0,1]` 浮点 Torch 张量，形状为 `[3,H,W]` 或 `[B,3,H,W]`，输出也为 Student 设备上的张量。一个批次共用一条指令。只有一条缓存指令时可省略指令。EVP 遇到新指令才加载 CLIP，Qwen 直接读取指令和 RGB。两个模型都无需启动 Teacher。
 
 ### Student 命令行
 
-安装 Student 依赖后，可在任意目录运行 `python -m egogap.student --help`。`train` 接收已完成的 Teacher 目录，`predict` 接收单张 RGB 图像或 `input.npy`，均可在子命令前指定 `--config`、`--device`。
+安装 Student 依赖后，可在任意目录运行 `python -m egogap.student --help`。`train` 接收已完成的 Teacher 目录，`predict` 接收单张 RGB 图像或 `input.npy`，均可在子命令前指定 `--config`、`--model`、`--device`。RoboTwin 示例可用 `--fit --student-model qwen-vl-0.8b` 覆盖示例 YAML 的 EVP 选项。
 
 在 `thunderzhang` 的仓库根目录可用现有环境 `cache/qwen3vl_vllm/env/bin/python`。以下示例先用已恢复的历史权重预测第 61 帧，再以两条已完成的示范演示训练和验证。输出路径需为新路径。
 
@@ -414,14 +435,22 @@ python -m egogap.student --device cpu predict "$RUN/episode0/head_camera/input.n
     --frame 61 --checkpoint cache/student/evp.pt --output outputs/student_preview
 python -m egogap.student --config examples/robotwin.yaml train "$RUN/episode0/head_camera" \
     --validation "$RUN/episode1/head_camera" --output outputs/student_demo.pt
+
+# 同样的 Teacher 目录也可以训练 Qwen
+python -m egogap.student --model qwen-vl-0.8b train "$RUN/episode0/head_camera" \
+    --validation "$RUN/episode1/head_camera" --output outputs/qwen_demo.pt
+python -m egogap.student --model qwen-vl-0.8b predict "$RUN/episode1/head_camera/input.npy" \
+    --frame 61 --checkpoint outputs/qwen_demo.pt --output outputs/qwen_preview
 ```
 
 预测示例将 `rgb.png` 和 `relevance.npy` 写入输出目录。历史 `evp.pt` 用 Qwen3-VL 教师的稀疏标签训练，使用的指令是 “Pick up the container and place it on the plate.”。
 
 ### 更换 Student 网络
 
-当前实现 [EVP](egogap/student/evp.py) 冻结 ResNet18 的前三组残差层和 CLIP 文本编码器。训练会更新 113,089 个掩码头参数。FiLM 用指令调制多尺度视觉特征，生成逐格相关度。预处理方式只影响输出的 RGB。
+[EVP](egogap/student/evp.py) 冻结 ResNet18 的前三组残差层和 CLIP 文本编码器。训练会更新 113,089 个掩码头参数。FiLM 用指令调制多尺度视觉特征，生成逐格相关度。
 
-新模型在 [registry.py](egogap/student/registry.py) 的 `MODELS` 注册惰性加载函数，配置中将 `student.model` 改成注册名即可。模型模块实现 `build(settings, grid, pretrained=...)` 和 `encode_prompts(prompts, settings)`。网络的 `features(rgb)` 只做可缓存的冻结计算，`head(features, text)` 输出逐格分数，`forward(rgb, text)` 返回处理后的图像和分数。启用末端投影时，Student 和训练阶段一样通过 `features` 和 `head` 取原始分数，再由[公共预处理](egogap/student/preprocessing.py)合并投影。自定义网络无需接受掩码参数。需要训练视觉主干时可让 `features` 直接返回 RGB，将主干放进可训练部分。加载时会校验权重与模型名是否一致。
+[Qwen-VL 0.8B](egogap/student/qwen_vl.py) 冻结 Qwen3.5-0.8B，把任务指令置于图像前。每格对应一个合并后的视觉 token，拼接视觉特征和已读取指令的末层隐状态，一次前向预测整张网格。训练只更新 149,825 个预测头参数。以 12×16 网格、BF16 为例，每帧缓存约 0.75 MiB，启用翻转后训练缓存加倍。
+
+在 [registry.py](egogap/student/registry.py) 的 `MODELS` 注册加载函数。模型模块实现 `build(settings, grid, pretrained=...)`。有 `encode_prompts` 时用 `features(rgb)` 和 `head(features, text)`，否则用 `features(rgb, instruction)` 和 `head(features, None)`。前者的 `forward` 接收向量，后者接收指令原文。两者都返回处理后的图像和分数。启用末端投影时，Student 用相同特征和预测头取得原始分数，再由[公共预处理](egogap/student/preprocessing.py)合并投影。通过 `checkpoint_module` 指定参与保存、重载和验证选轮的模块，默认保存整个网络。加载时校验权重与模型名是否一致。
 
 在仓库根目录执行 `python -m unittest discover -s tests -v` 可运行 CPU 测试。安装 Student 依赖后会同时验证训练和推理。

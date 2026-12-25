@@ -29,6 +29,21 @@ class TestEntrypoints(unittest.TestCase):
         self.masks = np.zeros(self.rgb.shape[:3], dtype=bool)
         self.masks[2, 0, 0] = True
 
+    def test_student_model_override(self):
+        config = self.root / "evp.yaml"
+        config.write_text("student: {model: evp}\n")
+        flags = ["--config", str(config), "--model", "qwen-vl-0.8b"]
+        with patch("egogap.student.__main__.Student") as cls, redirect_stdout(io.StringIO()):
+            model = cls.return_value.__enter__.return_value
+            model.fit.return_value = {}
+            student_cli([*flags, "train", "episode", "--output", str(self.root / "new.pt")])
+            self.assertEqual(cls.call_args.kwargs["config"].student.model, "qwen-vl-0.8b")
+            frames = self.root / "input.npy"
+            np.save(frames, self.rgb)
+            model.predict.return_value = Prediction(self.rgb[0], np.ones((3, 4)))
+            student_cli([*flags, "predict", str(frames), "--output", str(self.root / "pred")])
+            self.assertEqual(cls.call_args.kwargs["config"].student.model, "qwen-vl-0.8b")
+
     def test_student_cli_uses_explicit_mask_and_source_index(self):
         frames, masks = self.root / "frames.npy", self.root / "masks.npz"
         np.save(frames, self.rgb)
@@ -157,8 +172,11 @@ class TestEntrypoints(unittest.TestCase):
                     "--output",
                     str(out),
                     "--fit",
+                    "--student-model",
+                    "qwen-vl-0.8b",
                 ]
             )
+        self.assertEqual(cls.call_args.kwargs["config"].student.model, "qwen-vl-0.8b")
         labels = Result(out)
         self.assertEqual(labels.context_indices, read_json(out / "selection.json")["frames"])
         self.assertEqual(labels.frame_indices.tolist(), [2, 3])

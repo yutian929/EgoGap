@@ -15,7 +15,9 @@ teacher:
     rows: 9                    # 行数须整除原图高度，320×240 的 RoboTwin 用 12
 
 student:                       # 训练从标签读取网格尺寸，推理从权重读取
-  model: evp                   # 网络名，在 egogap/student/registry.py 注册
+  model: evp                   # evp 或 qwen-vl-0.8b，与 teacher.model 独立
+  # qwen_vl:
+  #   model_dir: cache/student/Qwen3.5-0.8B  # 本地多模态基座，训练和推理共用
   preprocessing: dilate        # dilate 扩一圈，grid 只保留高分格，soft 模糊背景，none 返回原图
   device: auto                 # auto 优先 CUDA，否则用 CPU，也可指定 cpu、cuda:1 或 mps
   checkpoint: null             # 推理填已训练的 .pt 路径，留空时先调用 fit()

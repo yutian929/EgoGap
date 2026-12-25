@@ -6,6 +6,7 @@ from pathlib import Path
 
 from egogap import load_config
 from egogap.config import load_teacher_config
+from egogap.student.registry import MODELS
 
 from .data import CONFIG, DATA, prepare_context, sample_hdf5
 from .end_effector import MASKS
@@ -35,6 +36,7 @@ def parse_args(argv=None):
         "--fit", action="store_true", help="Train on the run and predict its first target"
     )
     parser.add_argument("--device", help="Student device for --fit")
+    parser.add_argument("--student-model", choices=MODELS, help="Override student.model for --fit")
     args = parser.parse_args(argv)
     if args.hdf5 and args.output:
         parser.error("--hdf5 only previews sampling. Use --root and --episode for annotation.")
@@ -42,16 +44,20 @@ def parse_args(argv=None):
         parser.error("--fit, --targets and --visualize require --output")
     if args.device and not args.fit:
         parser.error("--device requires --fit")
+    if args.student_model and not args.fit:
+        parser.error("--student-model requires --fit")
 
     context = {
         k: v for k, v in vars(args).items() if k in ("sampling", "num_frames") and v is not None
     }
     teacher = {"context": context}
-    cfg = (
-        load_config(args.config, {"teacher": teacher})
-        if args.fit
-        else load_teacher_config(args.config, teacher)
-    )
+    if args.fit:
+        overrides = {"teacher": teacher}
+        if args.student_model:
+            overrides["student"] = {"model": args.student_model}
+        cfg = load_config(args.config, overrides)
+    else:
+        cfg = load_teacher_config(args.config, teacher)
     if args.visualize:
         cfg.visualization.enabled = True
     if args.end_effector:

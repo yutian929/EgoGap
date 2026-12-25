@@ -232,6 +232,10 @@ class EVPSettings(Settings):
     clip_dir: LocalPath | None = None
 
 
+class QwenVLSettings(Settings):
+    model_dir: LocalPath | None = None
+
+
 class StudentTraining(Settings):
     epochs: PositiveInt
     batch_size: PositiveInt
@@ -249,6 +253,7 @@ class StudentSettings(Settings):
     train: StudentTraining
     sigma: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 4.0
     evp: EVPSettings = Field(default_factory=EVPSettings)
+    qwen_vl: QwenVLSettings = Field(default_factory=QwenVLSettings)
 
     @field_validator("model")
     @classmethod

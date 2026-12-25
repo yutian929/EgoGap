@@ -26,9 +26,13 @@ class TestStudentConfig(unittest.TestCase):
         self.assertEqual(cfg.student.preprocessing, "dilate")
         self.assertEqual(cfg.student.train.epochs, 2)
         self.assertEqual(cfg.student.train.batch_size, 24)
+        self.assertEqual(set(MODELS), {"evp", "qwen-vl-0.8b"})
         with TemporaryDirectory() as tmp:
             path = cfg.save(Path(tmp) / "student.yaml")
             self.assertEqual(cfg, load_config(path))
+            cfg.student.model = "qwen-vl-0.8b"
+            cfg.student.qwen_vl.model_dir = Path(tmp)
+            self.assertEqual(cfg, load_config(cfg.save(Path(tmp) / "qwen.yaml")))
         for change in [
             {"model": "unknown"},
             {"preprocessing": "unknown"},
@@ -37,6 +41,7 @@ class TestStudentConfig(unittest.TestCase):
             {"train": {"batch_size": 0}},
             {"sigma": float("nan")},
             {"evp": {"backbon": "typo"}},
+            {"qwen_vl": {"model_di": "typo"}},
         ]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 load_config({"student": change})

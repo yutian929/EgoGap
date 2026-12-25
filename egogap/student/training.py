@@ -5,6 +5,8 @@ import math
 
 import torch
 
+from .registry import batch_features, checkpoint_module
+
 
 @torch.no_grad()
 def cache_features(network, episodes, prompts, device, batch_size, *, flip=False):
@@ -17,22 +19,27 @@ def cache_features(network, episodes, prompts, device, batch_size, *, flip=False
     orientations = (False, True) if flip else (False,)
     start = 0
     for item in episodes:
-        text = prompts[item.instruction].cpu()
+        vector = prompts[item.instruction]
+        if vector is not None:
+            vector = vector.cpu()
         for rgb, y, valid in item.batches(batch_size):
             x = torch.from_numpy(rgb).to(device).permute(0, 3, 1, 2).float() / 255
             for mirrored in orientations:
-                z = network.features(x.flip(-1) if mirrored else x)
+                z, text = batch_features(
+                    network, x.flip(-1) if mirrored else x, item.instruction, vector
+                )
                 if features is None:
                     features = torch.empty((total, *z.shape[1:]), dtype=z.dtype, device="cpu")
                 features[start : start + len(x)].copy_(z)
-                texts.append(text.expand(len(x), -1))
+                if text is not None:
+                    texts.append(text)
                 target, mask = torch.from_numpy(y).float(), torch.from_numpy(valid)
                 scores.append(target.flip(-1) if mirrored else target)
                 masks.append(mask.flip(-1) if mirrored else mask)
                 start += len(x)
     if start != total:
         raise ValueError("Decoded frame count does not match Teacher labels")
-    return features, torch.cat(texts), torch.cat(scores), torch.cat(masks)
+    return features, torch.cat(texts) if texts else None, torch.cat(scores), torch.cat(masks)
 
 
 def run_epoch(net, data, order, device, batch_size, optimizer=None):
@@ -41,7 +48,9 @@ def run_epoch(net, data, order, device, batch_size, optimizer=None):
     count = 0
     with torch.set_grad_enabled(optimizer is not None):
         for ids in order.split(batch_size):
-            features, texts, scores, valid = (a[ids].to(device) for a in data)
+            features, texts, scores, valid = (
+                None if a is None else a[ids].to(device) for a in data
+            )
             pred = net.head(features, texts)
             # Index before subtraction. Invalid Teacher scores can contain NaN.
             error = pred[valid] - scores[valid]
@@ -84,10 +93,10 @@ def fit(net, train, validation, prompts, device, cfg):
             if row["validation"]["mse"] < best:
                 best = row["validation"]["mse"]
                 selected = epoch
-                weights = copy.deepcopy(net.state_dict())
+                weights = copy.deepcopy(checkpoint_module(net).state_dict())
         history.append(row)
     if validation:
-        net.load_state_dict(weights)
+        checkpoint_module(net).load_state_dict(weights)
     return {
         "train_frames": sum(len(item.rows) for item in train),
         "validation_frames": sum(len(item.rows) for item in validation),
